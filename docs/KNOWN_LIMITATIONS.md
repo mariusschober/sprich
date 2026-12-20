@@ -1,6 +1,6 @@
 # Current limitations
 
-See the [RC21 report](../release/RC21.md) for current evidence and the [earlier review](../release/REVIEW.md) for historical results. Dated sprint reports describe older builds.
+See the [RC22 report](../release/RC22.md) for current evidence and the [earlier review](../release/REVIEW.md) for historical results. Dated sprint reports describe older builds.
 
 - ARM64 only, Android API 26–36. No 32-bit, x86 or pre-Android-8 package.
 - Dictation and the interface support English, German, Spanish and French. The interface follows Android, while dictation language is chosen independently. Unsupported speech is not translated.

@@ -1,0 +1,1 @@
+Sprich prüft beim Öffnen der Tastatur beide Sprachmodelle gleichzeitig. Du kannst schon sprechen, während die Spracherkennung noch lädt. Bei fehlendem Mikrofonzugriff führt dich die Leiste direkt zur passenden Einstellung.

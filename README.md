@@ -24,19 +24,19 @@ Use JDK 17+, SDK 36 and NDK 27.0.12077973. Configure the SDK with Android Studio
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 python3 scripts/verify-locales.py
-./gradlew -PsprichVersionCode=98 -PsprichVersionName=1.0.0-rc21 \
+./gradlew -PsprichVersionCode=99 -PsprichVersionName=1.0.0-rc22 \
   :app:lintRelease :app:assembleRelease :app:writeReleaseDependencyInventory
 python3 scripts/verify-inputs.py --inventory app/build/reports/release-runtime-dependencies.tsv
 python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-Choose an unused, increasing version code for distribution. Version 98 identifies this unpublished multilingual QA candidate. Release packaging requires explicit version inputs. Without signing configuration, outputs are unsigned. See [release/SIGNING.md](release/SIGNING.md) for first-time signing; the QA signing key is not a public distribution key.
+Choose an unused, increasing version code for distribution. Version 99 identifies this unpublished multilingual QA candidate. Release packaging requires explicit version inputs. Without signing configuration, outputs are unsigned. See [release/SIGNING.md](release/SIGNING.md) for first-time signing; the QA signing key is not a public distribution key.
 
 The release build uses R8 and resource shrinking. Large recognition models are downloaded, hash-checked and installed atomically. A 644 KB speech detector is bundled. Native runtime provenance and build instructions are in [native/README.md](native/README.md).
 
 ## Review material
 
-- [RC21 measurements and release decision](release/RC21.md), [branch review](docs/BRANCH_REVIEW_2026-12-20.md)
+- [RC22 measurements and release decision](release/RC22.md), [local model comparison](docs/LOCAL_MODELS_2026-12-20.md), [branch review](docs/BRANCH_REVIEW_2026-12-20.md)
 - [Architecture](docs/ARCHITECTURE.md), [models and licenses](docs/MODELS.md), [privacy](docs/PRIVACY.md), [2026-10-25 recognition bake-off](docs/BAKEOFF_2026-10-25.md)
 - [API implementation and current focused evidence](docs/PERSONAL_APIS.md), [earlier core qualification](release/REVIEW.md), [known limitations](docs/KNOWN_LIMITATIONS.md), [measurement method](docs/LATENCY.md)
 - [Zapstore preparation](release/SUBMISSION.md), [listing configuration](zapstore.yaml), [screenshots and artwork](release/store/README.md)

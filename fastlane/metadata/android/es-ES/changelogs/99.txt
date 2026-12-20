@@ -1,0 +1,1 @@
+Al abrir el teclado, Sprich comprueba los dos modelos de voz a la vez. Puedes empezar a hablar mientras terminan de cargarse. Si falta el permiso del micrófono, la barra te lleva al ajuste correspondiente.

@@ -1,0 +1,63 @@
+{
+  "source": "9c740e84ae904fa4223d753b10f53e42f3a9e7ba",
+  "releaseQA": "9e10709c4cc712932bc625f6f4e9eff096182f3d62f07edcb20531154d8034c3",
+  "native": {
+    "status": "PASS",
+    "target": "com.sprich.app",
+    "versionCode": 99,
+    "debuggable": false,
+    "sdk": 36,
+    "pageSize": 4096,
+    "measurements": [
+      {
+        "mode": "vad",
+        "iteration": 0,
+        "ms": 52.204125,
+        "processCpuMs": 103,
+        "voicedWindows": 223,
+        "maxQuietProbability": 0.042866289615631104,
+        "pssKiB": 46277,
+        "nativeHeapBytes": 18393552
+      },
+      {
+        "mode": "lid",
+        "iteration": 0,
+        "ms": 311.394083,
+        "processCpuMs": 299,
+        "pssKiB": 253394,
+        "nativeHeapBytes": 243612016
+      },
+      {
+        "mode": "canary",
+        "iteration": 0,
+        "ms": 629.1685,
+        "processCpuMs": 1199,
+        "pssKiB": 405885,
+        "nativeHeapBytes": 428905712
+      }
+    ]
+  },
+  "zspOnQaCopy": {
+    "ok": true,
+    "operation": "check",
+    "apk": {
+      "app_id": "com.sprich.app",
+      "name": "Sprich",
+      "version_name": "1.0.0-rc22",
+      "version_code": 99,
+      "certificate_hash": "3af50cab6e0515f478413e79786958671913b2cae67037defe537bb1e7465069",
+      "hash": "9e10709c4cc712932bc625f6f4e9eff096182f3d62f07edcb20531154d8034c3"
+    },
+    "listed": false,
+    "proof": null,
+    "published_version_code": 0,
+    "signer": null,
+    "authorized": false,
+    "next_step": {
+      "command": "zsp",
+      "reason": "Prove the app is yours.",
+      "requires_human": true
+    },
+    "warnings": []
+  }
+}

@@ -1,0 +1,1 @@
+Sprich now checks both speech models together while preparing the keyboard. Recording can begin while the recognizers finish loading. Setup, microphone recovery and vocabulary search are easier to reach.

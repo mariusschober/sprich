@@ -5,7 +5,7 @@
 ## Before signing
 
 1. Land the reviewed source and listing together. Check that the [public privacy notice](https://github.com/mariusschober/sprich/blob/main/docs/PRIVACY.md) and support route match what a buyer will see. Verify the four localized descriptions, [screenshot provenance](store/README.md), bundled notices and model terms.
-2. Run the tests and packaging instructions in [README](../README.md) with one new version code. The local candidate is 98. If preparing a different version, update all four Fastlane changelogs and the release notes path. Use a code above the previous published version and check the version name in Android.
+2. Run the tests and packaging instructions in [README](../README.md) with one new version code. The local candidate is 99. If preparing a different version, update all four Fastlane changelogs and the release notes path. Use a code above the previous published version and check the version name in Android.
 3. On a physical ARM64 phone, install the intended APK and verify fresh download, offline operation, an immediate first word, short and long phrases, automatic and fixed languages, password/PIN protection, cancellation, keyboard return and update continuity. Check the actual signed build on a 16 KB runtime. Keep public test text separate from personal recordings. Verify any advertised provider behavior with explicit consent and appropriate test accounts.
 4. Choose and securely back up the permanent signing key. Keep it outside Git. See [SIGNING.md](SIGNING.md). If moving from a QA certificate, plan for vocabulary and settings preservation before removing anything. A differently signed APK cannot simply replace that installation.
 

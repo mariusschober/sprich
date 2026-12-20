@@ -41,5 +41,5 @@ images:
   - ./fastlane/metadata/android/en-US/images/phoneScreenshots/3-settings.png
   - ./fastlane/metadata/android/en-US/images/phoneScreenshots/4-vocab.png
   - ./fastlane/metadata/android/en-US/images/phoneScreenshots/1-onboarding.png
-release_notes: ./fastlane/metadata/android/en-US/changelogs/98.txt
+release_notes: ./fastlane/metadata/android/en-US/changelogs/99.txt
 metadata_sources: [fastlane]

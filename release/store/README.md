@@ -2,7 +2,7 @@
 
 The [beta listing](../../zapstore.yaml) references the English images in [Fastlane](../../fastlane/metadata/android/en-US/images). English, German, French and Spanish listing copy is available. Check the actual catalog rendering and approve the images against the permanent-key build before publication.
 
-These are unedited 1080 × 2340 screen captures of Sprich 1.0.0-rc21 (98), non-debuggable QA-signed ARM64 build from eac2680. A disposable Android 16 emulator used the default English interface, font scale 1.0, an empty vocabulary and no personal content. The first four numbered files used preinstalled models. The keyboard image shows a live recorder in the practice field after both in-app downloads with airplane mode on. It demonstrates the listening state only.
+These are unedited 1080 × 2340 screen captures from non-debuggable QA-signed ARM64 builds on a disposable Android 16 emulator. English interface, font scale 1.0, empty vocabulary and no personal content. The welcome, Settings and vocabulary screens are from 1.0.0-rc21 (98), source eac2680. The Home and keyboard images are from 1.0.0-rc22 (99), source 9c740e8, after both in-app downloads with airplane mode on. The keyboard image demonstrates the listening state only.
 
 ## Carousel order and alt text
 
