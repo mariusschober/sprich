@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.sprich.app.models.download.DownloadManager
 import com.sprich.app.models.manager.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.apache.commons.compress.archivers.tar.*
@@ -117,4 +119,44 @@ class ModelInstallationTest {
         assertSame(ModelStatus.NotDownloaded, manager.canaryStatus.value)
         assertFalse(File(context.cacheDir, "model-accurate.tar.bz2").exists())
     }
+    @Test fun languageDetectionRecoversWhileCanaryIsLocked() = runBlocking {
+        val canary = entry(archive("release/model.bin" to "canary"))
+        val lid = entry(archive("release/model.bin" to "language ID")).copy(id = "lid")
+        val manager = ModelManager(context, ModelManifest(listOf(canary, lid)))
+        manager.awaitInitialRefresh()
+        manager.deleteAll()
+
+        val lidDir = manager.directory("lid")
+        val oldLid = File(lidDir.path + ".old").apply { mkdirs() }
+        File(oldLid, "model.bin").writeText("working")
+        manager.writeReceipt(oldLid, lid)
+        lidDir.mkdirs()
+        oldLid.listFiles()!!.forEach { it.copyTo(File(lidDir, it.name)) }
+        // The size matches the receipt; only the hash check distinguishes the interrupted copy.
+        File(lidDir, "model.bin").writeText("damaged")
+        val staleStaging = File(lidDir.path + ".staging").apply { mkdirs() }
+
+        val canaryDir = manager.directory("accurate").apply { mkdirs() }
+        File(canaryDir, "model.bin").writeText("active")
+        manager.writeReceipt(canaryDir, canary)
+        val oldCanary = File(canaryDir.path + ".old").apply { mkdirs() }
+        File(oldCanary, "model.bin").writeText("obsolete")
+        manager.writeReceipt(oldCanary, canary)
+
+        val refresh = manager.lock("accurate").withLock {
+            val pending = launch { manager.refresh() }
+            withTimeout(5_000) { manager.lidStatus.first { it == ModelStatus.Ready } }
+            assertFalse(pending.isCompleted)
+            pending
+        }
+        refresh.join()
+
+        assertEquals("working", File(lidDir, "model.bin").readText())
+        assertFalse(oldLid.exists())
+        assertFalse(staleStaging.exists())
+        assertTrue(manager.isAutomaticReady())
+        assertEquals("active", File(canaryDir, "model.bin").readText())
+        assertFalse(oldCanary.exists())
+    }
+
 }

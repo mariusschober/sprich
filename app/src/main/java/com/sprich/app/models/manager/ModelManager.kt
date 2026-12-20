@@ -36,12 +36,39 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     private fun status(id: String) = state.statuses.computeIfAbsent(id) { MutableStateFlow<ModelStatus>(ModelStatus.NotDownloaded) }
     val canaryStatus: StateFlow<ModelStatus> get() = status("accurate")
     val lidStatus: StateFlow<ModelStatus> get() = status("lid")
-    val fastConformerStatus: StateFlow<ModelStatus> get() = status("fastconformer")
     val nemotron560Status: StateFlow<ModelStatus> get() = status("nemotron-560")
     val nemotron160Status: StateFlow<ModelStatus> get() = status("nemotron-160")
     val nemotronStatus: StateFlow<ModelStatus> get() = status("nemotron-560")
 
-    init { if (state.started.compareAndSet(false, true)) scope.launch { refresh() } }
+    init {
+        if (state.started.compareAndSet(false, true)) scope.launch {
+            try {
+                refresh { state.initialRefresh.complete(Unit) }
+            } finally {
+                state.initialRefresh.complete(Unit)
+            }
+            runCatching { cleanupObsoleteFastConformer() }
+        }
+    }
+
+    /**
+     * T3 migration: the production configuration no longer uses FastConformer. Its files are
+     * removed only after the replacement (Whisper Tiny LID + Canary) verifies from disk, never
+     * before, so an interrupted update cannot leave a device with neither recognizer.
+     */
+    internal suspend fun cleanupObsoleteFastConformer() = withContext(Dispatchers.IO) {
+        if (!isWhisperTinyReady() || !isCanaryReady()) return@withContext
+        val obsolete = File(context.filesDir, "fastconformer")
+        if (!obsolete.exists()) return@withContext
+        lock("fastconformer").withLock {
+            state.verified.remove("fastconformer")
+            File(context.cacheDir, "model-fastconformer.tar.bz2").delete()
+            check(obsolete.deleteRecursively()) { "Could not remove obsolete model" }
+        }
+    }
+
+    /** Cold IME start shares the existing process-wide verification instead of racing it. */
+    internal suspend fun awaitInitialRefresh() = state.initialRefresh.await()
 
     fun getManifest() = manifest
     internal fun directory(id: String) = File(context.filesDir, when (id) { "accurate" -> "canary"; "lid" -> "whisper-tiny"; else -> id })
@@ -57,16 +84,15 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     fun isCanaryReady() = ready("accurate")
     fun isWhisperTinyReady() = ready("lid")
     fun isWhisperTinyReadyForRelease() = isWhisperTinyReady()
-    fun isFastConformerReady() = ready("fastconformer")
-    fun isAutomaticReady() = isWhisperTinyReady() && isFastConformerReady()
-    fun isAutomaticReadyStatus(lid: ModelStatus, fast: ModelStatus) = lid is ModelStatus.Ready && fast is ModelStatus.Ready
+    /** Automatic = on-device language detection (Whisper Tiny) + Canary 180M Flash. */
+    fun isAutomaticReady() = isWhisperTinyReady() && isCanaryReady()
+    fun isAutomaticReadyStatus(lid: ModelStatus, canary: ModelStatus) = lid is ModelStatus.Ready && canary is ModelStatus.Ready
     fun isNemotron560Ready() = ready("nemotron-560")
     fun isNemotron160Ready() = ready("nemotron-160")
     fun isNemotronReady() = isNemotron560Ready() || isNemotron160Ready()
     fun isNemotronReadyForRelease() = isNemotronReady()
     fun canaryDir(): File? = directory("accurate").takeIf { isCanaryReady() }
     fun lidDir(): File? = directory("lid").takeIf { isWhisperTinyReady() }
-    fun fastConformerDir(): File? = directory("fastconformer").takeIf { isFastConformerReady() }
     fun nemotron560Dir(): File? = directory("nemotron-560").takeIf { isNemotron560Ready() }
     fun nemotron160Dir(): File? = directory("nemotron-160").takeIf { isNemotron160Ready() }
     fun nemotronDir(): File? = nemotron560Dir() ?: nemotron160Dir()
@@ -112,26 +138,66 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     internal suspend fun verifyInstalledLocked(id: String): Boolean {
         if (ready(id)) return true
         val ok = verifyDirectory(directory(id), entry(id))
-        if (ok) installed(id) else { state.verified.remove(id); status(id).value = ModelStatus.NotDownloaded }
+        if (ok) installed(id) else invalidateInstall(id)
         return ok
     }
 
     /** Recover either side of an interrupted atomic replacement; unverified legacy files are never ready. */
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        for (e in manifest.models) lock(e.id).withLock {
-            val dest = directory(e.id)
-            val old = File(dest.path + ".old")
-            if (old.exists()) {
-                if (verifyDirectory(dest, e)) old.deleteRecursively()
-                else if (verifyDirectory(old, e)) {
-                    check(!dest.exists() || dest.deleteRecursively())
-                    check(old.renameTo(dest))
-                }
+    suspend fun refresh() = refresh {}
+
+    private suspend fun refresh(onSpeechChecked: () -> Unit) = withContext(Dispatchers.IO) {
+        state.refreshLock.withLock {
+            val (speech, optional) = manifest.models.partition { it.id == "accurate" || it.id == "lid" }
+            coroutineScope {
+                speech.forEach { entry -> launch { refreshModel(entry) } }
             }
+            // Optional debug models must not delay the first production utterance.
+            onSpeechChecked()
+            optional.forEach { refreshModel(it) }
+        }
+    }
+
+    private suspend fun refreshModel(entry: ModelEntry) = lock(entry.id).withLock {
+        val id = entry.id
+        val status = status(id)
+        val dest = directory(id)
+        val old = File(dest.path + ".old")
+        try {
+            if (dest.exists() || old.exists()) {
+                status.compareAndSet(ModelStatus.NotDownloaded, ModelStatus.Verifying)
+            }
+            val recovered = if (old.exists()) recoverReplacement(dest, old, entry) else null
             File(dest.path + ".staging").deleteRecursively()
             File(dest.path + ".tmp").deleteRecursively()
-            verifyInstalledLocked(e.id)
+            when (recovered) {
+                true -> installed(id)
+                false -> invalidateInstall(id)
+                null -> verifyInstalledLocked(id)
+            }
+        } catch (cancelled: CancellationException) {
+            status.compareAndSet(ModelStatus.Verifying, ModelStatus.NotDownloaded)
+            throw cancelled
+        } catch (_: Exception) {
+            // A broken directory cannot leave this model verifying or abort its sibling.
+            invalidateInstall(id)
         }
+    }
+
+    /** Hash each recovery candidate at most once while holding the model lock. */
+    private suspend fun recoverReplacement(dest: File, old: File, entry: ModelEntry): Boolean {
+        if (verifyDirectory(dest, entry)) {
+            old.deleteRecursively()
+            return true
+        }
+        if (!verifyDirectory(old, entry)) return false
+        check(!dest.exists() || dest.deleteRecursively())
+        check(old.renameTo(dest))
+        return true
+    }
+
+    private fun invalidateInstall(id: String) {
+        state.verified.remove(id)
+        status(id).value = ModelStatus.NotDownloaded
     }
 
     /** Native construction holds this lock so files cannot be swapped/deleted midway through loading. */
@@ -143,7 +209,7 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     }
 
     suspend fun delete(id: String) = withContext(Dispatchers.IO) {
-        if (id == "lid" || id == "fastconformer") DownloadManager.cancelFor(context, "automatic")
+        if (id == "lid" || id == "accurate") DownloadManager.cancelFor(context, "automatic")
         DownloadManager.cancelFor(context, id)
         lock(id).withLock {
             state.verified.remove(id)
@@ -157,7 +223,6 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     }
     suspend fun deleteCanary() = delete("accurate")
     suspend fun deleteLid() = delete("lid")
-    suspend fun deleteFastConformer() = delete("fastconformer")
     suspend fun deleteNemotron560() = delete("nemotron-560")
     suspend fun deleteNemotron160() = delete("nemotron-160")
     suspend fun deleteNemotron() { deleteNemotron560(); deleteNemotron160(); withContext(Dispatchers.IO) { File(context.filesDir, "nemotron").deleteRecursively() } }
@@ -183,6 +248,8 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
         private class State {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val started = AtomicBoolean(false)
+            val initialRefresh = CompletableDeferred<Unit>()
+            val refreshLock = Mutex()
             val locks = ConcurrentHashMap<String, Mutex>()
             val statuses = ConcurrentHashMap<String, MutableStateFlow<ModelStatus>>()
             val verified = ConcurrentHashMap<String, VerifiedInstall>()

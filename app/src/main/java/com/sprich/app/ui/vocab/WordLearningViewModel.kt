@@ -50,9 +50,13 @@ class WordLearningViewModel(
         viewModelScope.launch {
             try {
                 repository.load()
+                val corrupted = repository.corruption() != null
                 val initialized = createRecorder()
                 recorder = initialized
-                mutable.update { it.copy(profile = initialized.profile, usesApi = initialized.usesApi, existing = repository.document()) }
+                mutable.update {
+                    it.copy(profile = initialized.profile, usesApi = initialized.usesApi, existing = repository.document(),
+                        error = if (corrupted) R.string.vocab_corrupt_title else it.error)
+                }
                 repository.changes().collect {
                     val latest = repository.document()
                     mutable.update { draft ->
@@ -107,6 +111,12 @@ class WordLearningViewModel(
         viewModelScope.launch { recorder?.release() }
     }
     fun pause() = cancelAttempt(interrupted = true)
+    /** An app/contact picker returned; only its own lookup error is stale. Never hide a recording error. */
+    fun pickerReturned() {
+        mutable.update {
+            it.copy(resolvingName = false, error = if (it.error == R.string.learn_name_picker_error) null else it.error)
+        }
+    }
     fun removeSample(index: Int) {
         if (!state.value.busy) mutable.update { it.copy(samples = it.samples.filterIndexed { i, _ -> i != index }) }
     }

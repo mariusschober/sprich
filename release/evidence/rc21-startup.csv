@@ -1,0 +1,59 @@
+version,series,trial,command_ms_since_midnight,recorder_ms_since_midnight,event,elapsed_ms,timeout_ms
+rc20,earlier warm,1,45849056,45849186,update,130,1000
+rc20,earlier warm,2,45850718,45850876,start,158,1000
+rc20,earlier warm,3,45852442,45852630,start,188,1000
+rc20,earlier warm,4,45854132,45854314,update,182,1000
+rc20,earlier warm,5,45855810,45856197,start,387,1000
+rc20,earlier warm,6,45857564,45857735,update,171,1000
+rc20,earlier warm,7,45859281,45859461,start,180,1000
+rc20,earlier warm,8,45860955,45861109,start,154,1000
+rc20,earlier warm,9,45862624,45862767,update,143,1000
+rc20,earlier warm,10,45864287,45864452,update,165,1000
+rc20,earlier warm,11,45865942,45866081,start,139,1000
+rc20,earlier warm,12,45867789,45868001,update,212,1000
+rc20,cold,1,46460904,,absent,,3000
+rc20,cold,2,46465506,,absent,,3000
+rc20,cold,3,46470111,,absent,,3000
+rc20,cold,4,46474719,,absent,,3000
+rc20,cold,5,46479301,,absent,,3000
+rc20,warm after cold,1,46497901,46498064,start,163,1000
+rc20,warm after cold,2,46499576,46499756,update,180,1000
+rc20,warm after cold,3,46501244,46501400,start,156,1000
+rc20,warm after cold,4,46502922,46503065,update,143,1000
+rc20,warm after cold,5,46504580,46504725,update,145,1000
+rc20,warm after cold,6,46506245,46506576,start,331,1000
+rc20,warm after cold,7,46507962,46508109,start,147,1000
+rc20,warm after cold,8,46509621,46509765,update,144,1000
+rc20,warm after cold,9,46511299,46511430,start,131,1000
+rc20,warm after cold,10,46512956,46513107,update,151,1000
+rc20,warm after cold,11,46514622,46514829,start,207,1000
+rc20,warm after cold,12,46516282,46516398,update,116,1000
+rc21,after update,1,46525413,,absent,,1000
+rc21,after update,2,46527066,,absent,,1000
+rc21,after update,3,46528781,46529585,update,804,1000
+rc21,after update,4,46530580,46530681,update,101,1000
+rc21,after update,5,46532280,46532366,update,86,1000
+rc21,after update,6,46533977,46534131,update,154,1000
+rc21,after update,7,46535652,46535710,start,58,1000
+rc21,after update,8,46537320,46537397,update,77,1000
+rc21,after update,9,46539014,46539122,start,108,1000
+rc21,after update,10,46540683,46540781,start,98,1000
+rc21,after update,11,46542352,46542446,start,94,1000
+rc21,after update,12,46544013,46544088,update,75,1000
+rc21,cold,1,46547099,46549144,update,2045,3000
+rc21,cold,2,46551691,46552366,update,675,3000
+rc21,cold,3,46556489,46557396,start,907,3000
+rc21,cold,4,46561203,46562012,update,809,3000
+rc21,cold,5,46565785,46566583,update,798,3000
+rc21,warm after cold,1,46576971,46577059,start,88,1000
+rc21,warm after cold,2,46578623,46578742,start,119,1000
+rc21,warm after cold,3,46580296,46580398,update,102,1000
+rc21,warm after cold,4,46581981,46582055,update,74,1000
+rc21,warm after cold,5,46583655,46583745,update,90,1000
+rc21,warm after cold,6,46585334,46585447,start,113,1000
+rc21,warm after cold,7,46587072,46587186,start,114,1000
+rc21,warm after cold,8,46588762,46588906,start,144,1000
+rc21,warm after cold,9,46590433,46590497,update,64,1000
+rc21,warm after cold,10,46592099,46592171,start,72,1000
+rc21,warm after cold,11,46593763,46593860,start,97,1000
+rc21,warm after cold,12,46595423,46595510,start,87,1000

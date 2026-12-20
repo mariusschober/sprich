@@ -7,13 +7,19 @@ AudioRecord (16 kHz mono PCM16)
   → per-IME Silero speech detector + bounded endpoint state machine
   → immutable runtime configuration and utterance plan at onset
   → immutable PCM snapshot at endpoint or explicit finish
-  → Automatic: Whisper Tiny language ID → FastConformer CTC
-     Accurate: Canary with explicit EN / DE / ES / FR
+  → Automatic: Whisper Tiny language ID → Canary 180M Flash in the detected language
+     Accurate: Canary 180M Flash with explicit EN / DE / ES / FR
   → deterministic spoken editing, vocabulary and typography
   → authority check → at most one irreversible editor mutation
 ```
 
-All production providers are disabled until verified through the actual service path. Debug-only settings retain optional BYOK experiments. A successful API-primary route must not load or decode local models; credentialed requests never follow redirects. Saving/testing a key does not enable transcription or refinement.
+Optional voice and writing providers require separate successful checks and explicit activation. A successful API-primary route skips local speech decoding. Credentialed requests never follow redirects. See [Personal APIs](PERSONAL_APIS.md) for what each provider receives.
+
+## Opening the keyboard
+
+The process checks Canary and Whisper Tiny concurrently under separate installation locks. The keyboard can prepare the bundled voice detector during those checks. Local capture waits for a verified route, a visible permitted field, live editor context and microphone permission. It can start before both recognizers have loaded. The language and transcription engines load sequentially to bound peak memory.
+
+Measure recorder activity separately from Android’s keyboard animation and from final insertion. See [RC22](../release/RC22.md) for all three evidence boundaries.
 
 ## Ownership and cancellation
 
@@ -27,7 +33,7 @@ The PCM collector is bounded to 30 seconds. Snapshot jobs are queued in order wi
 
 `FieldSessionController`, `UtteranceToken` and `EditorSnapshot` tie a result to its field, generation, selection and exact surrounding context. Only callbacks matching Sprich's own successful mutation preserve authority. Manual cursor/selection changes stop listening and clear pending text and edit history.
 
-Partials stay inside the IME. A final result uses one `commitText`; an editor returning false or throwing after mutation never causes a retry. Delete and undo require exact unchanged spans with complete Unicode boundaries. Ambiguous/truncated context fails closed. Password/PIN fields prohibit recording and editor mutations.
+Partials stay inside the IME. A final result uses one `commitText`; an editor returning false or throwing after mutation never causes a retry. Delete and undo require exact unchanged spans with complete Unicode boundaries. Ambiguous/truncated context fails closed. Password/PIN fields prohibit recording and editor mutations. Fields that the host marks no-personalized-learning receive no automatic capture and no saved-vocabulary hints; an explicit microphone tap is required there. Optional cleanup output is rejected if it introduces invisible or direction-changing characters. `IME_FLAG`-driven instant start and hint policy lives in `FieldLearningPolicy`.
 
 ## Files, credentials and removal
 

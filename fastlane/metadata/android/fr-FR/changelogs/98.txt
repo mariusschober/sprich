@@ -1,0 +1,1 @@
+Sprich vérifie les fichiers vocaux avant le changement de clavier. La barre indique quand parler et vous aide à terminer la configuration. Vous pouvez rechercher un mot dans votre vocabulaire. Le mode Précis mémorise la dernière langue choisie.

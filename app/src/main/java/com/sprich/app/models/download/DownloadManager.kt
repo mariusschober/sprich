@@ -35,7 +35,6 @@ class DownloadManager internal constructor(context: Context, private val modelMa
     fun cancelModel(id: String) = cancelFor(context, id)
     suspend fun downloadCanary(onProgress: ((Float) -> Unit)? = null) = download("accurate", onProgress)
     suspend fun downloadLid(onProgress: ((Float) -> Unit)? = null) = download("lid", onProgress)
-    suspend fun downloadFastConformer(onProgress: ((Float) -> Unit)? = null) = download("fastconformer", onProgress)
     suspend fun downloadNemotron(onProgress: ((Float) -> Unit)? = null) = downloadNemotron560(onProgress)
     suspend fun downloadNemotron560(onProgress: ((Float) -> Unit)? = null) = download("nemotron-560", onProgress)
     suspend fun downloadNemotron160(onProgress: ((Float) -> Unit)? = null) = download("nemotron-160", onProgress)
@@ -46,7 +45,10 @@ class DownloadManager internal constructor(context: Context, private val modelMa
                     try {
                         if (!modelManager.verifyInstalled("lid")) downloadLid()
                         currentCoroutineContext().ensureActive()
-                        if (!modelManager.verifyInstalled("fastconformer")) downloadFastConformer()
+                        if (!modelManager.verifyInstalled("accurate")) downloadCanary(onProgress = null)
+                        // T3 upgrade migration: once the replacement verifies, remove obsolete
+                        // FastConformer files immediately (never before).
+                        modelManager.cleanupObsoleteFastConformer()
                     } finally { synchronized(running) { if (running[key("automatic")] === op) running.remove(key("automatic")) } }
                 }
                 running[key("automatic")] = op
@@ -100,6 +102,9 @@ class DownloadManager internal constructor(context: Context, private val modelMa
             check(!staging.exists() || staging.deleteRecursively())
             archive.delete() // Restart cleanly; never append an unverified partial response.
             modelManager.updateDownloadProgress(e.id, 0f, 0, e.sizeBytes)
+            // Compute the pinned digest while writing. Avoid reopening and reading the entire
+            // archive a second time on slower flash before extraction.
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
             response(e.sourceUrl.toHttpUrl(), op).use { response ->
                 check(response.code == 200) { "Download unavailable. Try again later." }
                 val body = response.body ?: error("Empty download")
@@ -115,8 +120,9 @@ class DownloadManager internal constructor(context: Context, private val modelMa
                             if (n < 0) break
                             bytes += n
                             check(bytes <= e.sizeBytes) { "Download too large" }
+                            digest.update(buffer, 0, n)
                             output.write(buffer, 0, n)
-                            if (bytes - lastProgress >= 256 * 1024 || bytes == e.sizeBytes) {
+                            if (bytes - lastProgress >= maxOf(256 * 1024L, e.sizeBytes / 200) || bytes == e.sizeBytes) {
                                 val progress = bytes.toFloat() / e.sizeBytes
                                 modelManager.updateDownloadProgress(e.id, progress, bytes, e.sizeBytes)
                                 onProgress?.invoke(progress)
@@ -129,7 +135,7 @@ class DownloadManager internal constructor(context: Context, private val modelMa
                 }
             }
             modelManager.setVerifying(e.id)
-            check(modelManager.verifySha256(archive, e.sha256)) { "Download could not be verified. Try again." }
+            check(digest.digest().joinToString("") { "%02x".format(it) } == e.sha256) { "Download could not be verified. Try again." }
             check(staging.mkdirs())
             extract(archive, staging, e)
             modelManager.writeReceipt(staging, e)

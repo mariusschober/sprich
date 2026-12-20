@@ -1,0 +1,1 @@
+Speech files are checked before you switch keyboards. The bar shows when to speak, helps you fix setup issues and can listen while the recognizers load. You can now search your vocabulary and return to the last language you used in Accurate.

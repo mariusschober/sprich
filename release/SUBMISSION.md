@@ -1,58 +1,33 @@
-# Zapstore release handoff
+# Sprich on Zapstore
 
-**Target: Zapstore.** Play and F-Droid publishing were deferred by the publisher. No store upload, Blossom upload or Nostr publication has been performed.
+**Hold publication.** This project prepares one complete ARM64 Android APK for the beta channel. The checked-in listing reads a local, permanently signed file. It does not depend on a public GitHub release. Debug certificates are for disposable QA installations only.
 
-Findings and qualification limits are in [REVIEW.md](REVIEW.md). The first package is prepared as a **beta release candidate**, not a claim that every acceptance case passed.
+## Before signing
 
-## Prepared
+1. Land the reviewed source and listing together. Check that the [public privacy notice](https://github.com/mariusschober/sprich/blob/main/docs/PRIVACY.md) and support route match what a buyer will see. Verify the four localized descriptions, [screenshot provenance](store/README.md), bundled notices and model terms.
+2. Run the tests and packaging instructions in the [developer guide](../docs/DEVELOPMENT.md) with one new version code. The local candidate is 99. If preparing a different version, update all four Fastlane changelogs and the release notes path. Use a code above the previous published version and check the version name in Android.
+3. On a physical ARM64 phone, install the intended APK and verify fresh download, offline operation, an immediate first word, short and long phrases, automatic and fixed languages, password/PIN protection, cancellation, keyboard return and update continuity. Check the actual signed build on a 16 KB runtime. Keep public test text separate from personal recordings. Verify any advertised provider behavior with explicit consent and appropriate test accounts.
+4. Choose and securely back up the permanent signing key. Keep it outside Git. See [SIGNING.md](SIGNING.md). If moving from a QA certificate, plan for vocabulary and settings preservation before removing anything. A differently signed APK cannot simply replace that installation.
 
-- Root [zapstore.yaml](../zapstore.yaml): repository, description, tags, model-license disclosure, local icon/screenshots and release notes.
-- English, German, French and Spanish copy under [fastlane/metadata/android](../fastlane/metadata/android), with genuine English screenshots in `en-US`. Fastlane is a metadata format consumed by `zsp`; using it does not submit to Play or F-Droid.
-- [Privacy notice](../docs/PRIVACY.md), [complete notices](../licenses/THIRD_PARTY_NOTICES.txt), [native provenance](../native/README.md) and aggregated device evidence.
-- Final artifacts and provenance in the ignored `release-output/` directory: unsigned APK, QA-signed APK, hashes, certificate, R8 mapping and available native symbols. The production path is deliberately empty until a permanent signer is provided.
+## Read-only checks
 
-## Remaining publisher decisions
-
-1. Create and securely back up the permanent Android app signing key; setup was deferred. Follow [SIGNING.md](SIGNING.md).
-2. Choose your Nostr identity. Add its public `npub…` as `pubkey:` in `zapstore.yaml` and push that change. No publisher key has been invented or selected.
-3. Complete human review of runtime/model redistribution terms, especially NVIDIA NGC terms for FastConformer. MIT covers Sprich's app source, not every downloaded model.
-4. Review the listing and confirm publication. Retain a monitored support route; the listing points to the public repository and privacy notice.
-
-These are specific remaining steps, not a reason to repeat the broad test campaign.
-
-## Validate without publishing
-
-After placing the permanent-key-signed APK at the configured path:
+Use the installed Android SDK build tools 36.0.0 and Python 3.9+. Inspect the APK certificate against the independently recorded fingerprint of the permanent Android key. After signing, place that APK at the exact release_source in the root YAML. From the repository root run
 
 ```sh
-zsp publish --check zapstore.yaml
+python3 scripts/check-zapstore.py --metadata-only
+python3 scripts/check-zapstore.py --cert-sha256 "$SPRICH_EXPECTED_CERT_SHA256"
+zsp -v
+zsp check --json zapstore.yaml
 ```
 
-In `zsp 0.4.17`, `--check` loads the config and checks APK acquisition/parsing and ARM64 compatibility. It does **not** prove publisher ownership, certificate linking, relay acceptance, model rights or successful installation.
+The Python script checks this repository's listing conventions and rejects a missing APK, a debug certificate or a different fingerprint. The public fingerprint is safe to record. The script never needs a password. The installed CLI at review was zsp 2.2.0. Its check command reads catalog state and signs and publishes nothing. Inspect its actual version, claim and next step. A successful command alone cannot prove readiness.
 
-QA validation uses a temporary copy of the same config with local file paths resolved and the APK source changed to the QA artifact. Its result is explicitly QA evidence. Do not copy the Android-debug-signed APK into the production path.
+## Publisher-controlled first release
 
-With your public identity available, a local event preview is possible:
+The owner should select a trusted Nostr identity and use the interactive `zsp` wizard to establish a NIP-C1 claim for the **permanent Android certificate**. A public key in YAML is insufficient. Confirm that the intended identity or delegate is authorized and that the catalog accepts the publisher. Keep the keystore and all private signer material in owner-controlled interfaces. Record the claim expiry so it can be renewed.
 
-```sh
-SIGN_WITH='your actual npub' zsp publish zapstore.yaml --offline --channel beta \
-  --commit "$(git rev-parse HEAD)" > release-output/zapstore/unsigned-events.jsonl
-```
+The wizard can continue into publication. Stop before uploading or publishing until the owner approves the exact APK, listing, channel, identity and distribution route. Review any wizard edits to the YAML. A local APK and images can be uploaded to Blossom. For future releases, choose either a public release source with indexer distribution or explicit publication with an authorized signer. The current local path assumes explicit publication. The old browser-signing and publish-with-check flags from 0.4.x do not describe the 2.x workflow.
 
-Replace the quoted value with your actual public key. `--offline` performs no upload or relay publication; using an `npub` creates unsigned events for inspection. The upload manifest describes files still needing upload. Neither this check nor these events mean the app is published.
+After approval, follow the wizard or use `zsp publish` with an active claim and configured signer. Inspect the relay result. A pending response still requires validation. On Zapstore, check the listing, download the delivered APK, compare SHA-256 and signer, verify its install and run the offline smoke test. Retain the source commit, version, certificate fingerprint, APK hash, mapping, native symbols and publication evidence.
 
-## Publish only after approval
-
-From the committed repository, with your permanent-key APK and actual `pubkey` configured:
-
-```sh
-SIGN_WITH=browser zsp publish zapstore.yaml --channel beta --commit "$(git rev-parse HEAD)"
-```
-
-Use the preview, approve with your Nostr signer, and complete certificate linking with your Android keystore when requested. Keep the interactive confirmations. The CLI uploads the APK/media to Blossom and publishes listing/release events to the Zapstore relay.
-
-For a new publisher, Zapstore fetches the public root `zapstore.yaml` to match its `pubkey` to the event signer. Commit it before first publication. Do not use `--skip-certificate-linking` to hide missing ownership proof.
-
-After publication, inspect the actual listing, install its downloaded APK, compare its hash/certificate to the approved artifact, and confirm offline dictation and an update from this signer. **Relay acceptance and delivered-APK installation: NOT MEASURED.**
-
-References: [Zapstore publishing](https://zapstore.dev/docs/publish), [trust model](https://zapstore.dev/docs/trust-model), [zsp source and CLI](https://github.com/zapstore/zsp).
+See [Zapstore publishing and admission](https://zapstore.dev/help/publish/) and the [zsp CLI](https://github.com/zapstore/zsp).

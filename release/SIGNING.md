@@ -26,10 +26,10 @@ SPRICH_KEY_PASSWORD
 Incomplete signing configuration fails. No signing configuration produces an unsigned release. Build the committed source with explicit version inputs:
 
 ```sh
-./gradlew -PsprichVersionCode=90 -PsprichVersionName=1.0.0-rc15 :app:assembleRelease
+./gradlew -PsprichVersionCode=99 -PsprichVersionName=1.0.0-rc22 :app:assembleRelease
 ```
 
-Version 90 identifies the current unpublished multilingual QA candidate. Increase it for a later public payload rather than reusing a published code. Verify the APK with SDK `apksigner verify --verbose --print-certs` and retain its certificate SHA-256 with the release. Confirm it matches your designated key and is not `CN=Android Debug`. Keep the R8 mapping and native symbols for the same build.
+Version 99 identifies the current unpublished multilingual QA candidate. Increase it for a later public payload rather than reusing a published code. Verify the APK with SDK `apksigner verify --verbose --print-certs` and retain its certificate SHA-256 with the release. Confirm it matches your designated key and is not `CN=Android Debug`. Keep the R8 mapping and native symbols for the same build.
 
 Only then copy the verified signed APK to `release-output/zapstore/sprich-arm64-v8a.apk`. Unsigned and QA-signed copies are kept separately. Complete the narrow installation/dictation check with the permanent-key build before public distribution.
 
@@ -37,8 +37,4 @@ If a QA-signed Sprich is installed, the new signature cannot update it in place.
 
 ## Connect your Nostr signer
 
-Put your actual public `npub…` in the root `zapstore.yaml` as `pubkey:` and commit/push that public value. Never put an `nsec` or bunker secret in that file. Prefer your existing browser or remote signer.
-
-With the listing prepared, `SIGN_WITH=browser zsp publish zapstore.yaml --channel beta` requests approval from your browser's Nostr signer and prompts for certificate linking on first publish. This command publishes externally. See [SUBMISSION.md](SUBMISSION.md) for the handoff.
-
-Installed CLI verified here: `zsp 0.4.17`. Primary reference: [Zapstore publishing and certificate linking](https://zapstore.dev/docs/publish).
+Use the [current Zapstore wizard](https://zapstore.dev/help/publish/) to create a NIP-C1 claim linking the Android signing certificate to the publisher. Keep the keystore, all passwords and the Nostr secret private. The public key alone in a YAML file cannot demonstrate control of the certificate. Follow [SUBMISSION.md](SUBMISSION.md) for read-only checks and the separate approval to publish.

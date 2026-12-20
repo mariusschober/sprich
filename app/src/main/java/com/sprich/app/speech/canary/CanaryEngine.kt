@@ -39,7 +39,11 @@ class CanaryEngine(
     private val stabilizer = TranscriptStabilizer(2)
     // Transcript updates are per-session events, not durable state.
     private val flow = MutableSharedFlow<TranscriptUpdate>(replay = 0, extraBufferCapacity = 16)
-    private val pcmRing = com.sprich.app.core.audio.AudioRingBuffer(16000*30)
+    // Only the legacy live-stream interface writes this ring. Production snapshot decode
+    // should not allocate 960 KB on every IME creation merely to clear an empty buffer.
+    private val liveRing = lazy { com.sprich.app.core.audio.AudioRingBuffer(16000 * 30) }
+    private val pcmRing get() = liveRing.value
+    private fun clearLiveRing() { if (liveRing.isInitialized()) liveRing.value.clear() }
     private var cfg: SpeechSessionConfig? = null
     private var job: Job? = null
 
@@ -104,7 +108,7 @@ class CanaryEngine(
             job?.cancel()
             try { recognizer?.javaClass?.getMethod("release")?.invoke(recognizer) } catch (_: Exception) {}
             recognizer = null; loaded = false
-            pcmRing.clear()
+            clearLiveRing()
             utteranceBuffer.clear()
             stabilizer.reset()
             scope.coroutineContext.cancelChildren()
@@ -112,15 +116,7 @@ class CanaryEngine(
         }
     }
 
-    private fun isSilence(pcm: ShortArray): Boolean {
-        if (pcm.isEmpty()) return true
-        var sum = 0.0
-        for (s in pcm) { val f = s / 32768.0; sum += f * f }
-        // Trust VAD for whisper: only reject true digital silence, not quiet speech.
-        // Previous 0.004 threshold discarded whisper that VAD correctly detected (VAD ~0.0012).
-        // Keep only extremely low defensive gate for digital zero.
-        return kotlin.math.sqrt(sum / pcm.size) < 0.0005
-    }
+    private fun isSilence(pcm: ShortArray): Boolean = CanarySpeechGate.isEffectivelySilent(pcm)
 
     /** Legacy threshold for tests that want to simulate old behavior. */
     private fun isSilenceLegacy(pcm: ShortArray): Boolean {
@@ -134,7 +130,7 @@ class CanaryEngine(
         if (config.task != TranscriptionTask.TRANSCRIBE) {
             Log.w("CanaryEngine", "beginSession task=${config.task} — treating as TRANSCRIBE unless explicit translation invoked")
         }
-        cfg = config; pcmRing.clear(); stabilizer.reset()
+        cfg = config; clearLiveRing(); stabilizer.reset()
         utteranceBuffer.clear()
         val myEpoch = sessionEpoch.incrementAndGet()
         job?.cancel()
@@ -192,7 +188,7 @@ class CanaryEngine(
      */
     fun beginUtteranceCapture(preRoll: ShortArray) {
         utteranceBuffer.beginWithPreRoll(preRoll)
-        pcmRing.clear()
+        clearLiveRing()
         // Also seed ring for partial decoding (same single copy)
         if (preRoll.isNotEmpty()) pcmRing.write(preRoll)
     }
@@ -205,7 +201,7 @@ class CanaryEngine(
 
     fun clearUtteranceCapture() {
         utteranceBuffer.clear()
-        pcmRing.clear()
+        clearLiveRing()
         stabilizer.reset()
     }
 
@@ -263,7 +259,7 @@ class CanaryEngine(
             }
             if (snap.isEmpty() || isSilence(snap)) {
                 flow.tryEmit(TranscriptUpdate("", "", isFinal = true))
-                pcmRing.clear()
+                clearLiveRing()
                 utteranceBuffer.clear()
                 stabilizer.reset()
                 return@withLock FinalTranscript("")
@@ -279,7 +275,7 @@ class CanaryEngine(
             finalTranscriptCount++
             if (text.isBlank()) {
                 flow.tryEmit(TranscriptUpdate("", "", isFinal = true))
-                pcmRing.clear()
+                clearLiveRing()
                 utteranceBuffer.clear()
                 stabilizer.reset()
                 return@withLock FinalTranscript("")
@@ -287,7 +283,7 @@ class CanaryEngine(
             val res = stabilizer.pushHypothesis(text)
             stabilizer.commitStable()
             flow.tryEmit(TranscriptUpdate(res.stable, res.unstable, true))
-            pcmRing.clear()
+            clearLiveRing()
             utteranceBuffer.clear()
             FinalTranscript(text.trim())
         }
@@ -296,7 +292,7 @@ class CanaryEngine(
     override fun cancelSession() {
         sessionEpoch.incrementAndGet()
         job?.cancel()
-        pcmRing.clear()
+        clearLiveRing()
         utteranceBuffer.clear()
         stabilizer.reset()
         // Synchronous clear — with replay=0 this never seeds next session
@@ -381,7 +377,9 @@ class CanaryEngine(
             val rec = recognizer ?: return ""
             var stream: Any? = null
             try {
-                val floats = FloatArray(pcm.size){ pcm[it] / 32768f }
+                // R1: quiet-speech conditioning (see CanaryInputGain). Decode-only; no authority.
+                val conditioned = CanaryInputGain.normalize(pcm)
+                val floats = FloatArray(conditioned.size){ conditioned[it] / 32768f }
                 val streamClass = Class.forName("com.k2fsa.sherpa.onnx.OfflineStream")
                 stream = rec.javaClass.getMethod("createStream").invoke(rec)
                 stream.javaClass.getMethod("acceptWaveform", FloatArray::class.java, Int::class.java).invoke(stream, floats, 16000)

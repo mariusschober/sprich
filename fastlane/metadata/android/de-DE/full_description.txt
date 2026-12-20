@@ -10,11 +10,11 @@ Sprich ist eine Sprachtastatur für Android. Diktiere in Notizen, Nachrichten un
 • Optionale Textüberarbeitung und API-Spracherkennung mit deinen eigenen Schlüsseln.
 • Kein Sprich-Konto, Abo, Werbung oder Analyse.
 
-Lade die Sprachdateien einmal herunter und diktiere danach offline. Automatisch benötigt etwa 219 MB; Präzise ist ein optionaler Download mit 154 MB. Solange persönliche APIs ausgeschaltet sind, bleibt deine Stimme auf deinem Smartphone.
+Mit „Automatisch“ lädst du einmal rund 270 MB herunter und kannst danach in allen vier Sprachen offline diktieren. „Präzise“ nutzt dieselben Dateien. Wenn du nur in einer Sprache diktierst, kannst du in den Einstellungen direkt „Präzise“ wählen. Dann reichen rund 154 MB.
 
 Du möchtest Textüberarbeitung oder API-Spracherkennung? Wähle einen Anbieter, füge deinen eigenen Schlüssel ein und prüfe die Verbindung. Jede Funktion bleibt aus, bis du sie ausdrücklich aktivierst. Anfragen gehen direkt an den Anbieter; Sprich hat keinen Server dazwischen. Kosten und Datenschutzregeln des Anbieters gelten. Meta und eigene Integrationen sind experimentell.
 
-Sprich los, sobald Sprich erscheint. Das sofortige Zuhören ist bei der Einrichtung aktiviert und kann in den Einstellungen ausgeschaltet werden. Mach eine Pause, um deine Worte einzufügen, und tippe zum Beenden auf die Leiste. Wenn du den Cursor bewegst oder das Feld verlässt, stoppt Sprich und verwirft noch nicht eingefügte Wörter. In Passwort- und PIN-Feldern ist kein Diktat möglich.
+Wenn „Hört zu…“ in der Leiste steht, kannst du lossprechen. Das sofortige Zuhören ist bei der Einrichtung aktiviert und kann in den Einstellungen ausgeschaltet werden. Mach eine Pause, um deine Worte einzufügen, und tippe zum Beenden auf die Leiste. Wenn du den Cursor bewegst oder das Feld verlässt, stoppt Sprich und verwirft noch nicht eingefügte Wörter. In Passwort- und PIN-Feldern ist kein Diktat möglich.
 
 Erfordert ein ARM64-Smartphone mit Android 8.0 oder neuer. Die Oberfläche ist auf Englisch, Deutsch, Französisch und Spanisch verfügbar und folgt deiner Android-Sprache. Dies ist ein Release Candidate. Spracherkennung kann Fehler machen; prüfe den Text vor dem Senden.
 

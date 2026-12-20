@@ -16,6 +16,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ImeFocusCaptureTest {
+    @Test fun initialSurroundingTextCanDrawControlsWithoutQueryingTheHost() {
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            initialSelStart = 5
+            initialSelEnd = 5
+            setInitialSurroundingText("Hello world")
+        }
+        val snapshot = com.sprich.app.input.ime.EditorSnapshot.initial(info)
+        assertEquals("Hello", snapshot?.before)
+        assertEquals(" world", snapshot?.after)
+        info.initialSelStart = 100
+        assertNull(com.sprich.app.input.ime.EditorSnapshot.initial(info))
+    }
+
     @Test fun focusAndInputRestartDoNotPretendToStartTheMicrophone() {
         val service = Robolectric.buildService(SprichIME::class.java).create()
         val ime = service.get()

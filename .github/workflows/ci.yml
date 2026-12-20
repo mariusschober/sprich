@@ -31,6 +31,8 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:bundleRelease :app:writeReleaseDependencyInventory --stacktrace
       - name: Verify complete interface localizations
         run: python3 scripts/verify-locales.py
+      - name: Check Zapstore listing, screenshots and localized release notes
+        run: python3 scripts/check-zapstore.py --metadata-only
       - name: Verify runtime inputs and notices
         run: ./scripts/verify-models.sh --inventory app/build/reports/release-runtime-dependencies.tsv
       - name: Verify actual release APK

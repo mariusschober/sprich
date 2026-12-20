@@ -36,10 +36,16 @@ import kotlinx.coroutines.launch
     var details by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<Int?>(null) }
     var saving by remember { mutableStateOf(false) }
-    val limit = document.entries.size + document.learned.size >= WordLesson.MAX_WORDS
+    var corruption by remember { mutableStateOf(repo.corruption()) }
+    var query by remember { mutableStateOf("") }
+    val total = document.entries.size + document.learned.size
+    val limit = total >= WordLesson.MAX_WORDS
+    val showSearch = total > 6 || query.isNotEmpty()
+    val learned = remember(document.learned, query) { document.learned.filter { learnedMatches(it, query) } }
+    val entries = remember(document.entries, query) { document.entries.filter { entryMatches(it.written, it.spoken, query) } }
     LaunchedEffect(Unit) {
-        repo.load(); document = repo.document()
-        repo.changes().collect { document = repo.document() }
+        repo.load(); document = repo.document(); corruption = repo.corruption()
+        repo.changes().collect { document = repo.document(); corruption = repo.corruption() }
     }
     val selectedWord = document.learned.firstOrNull { it.id == details }
     if (selectedWord != null) AlertDialog(onDismissRequest = { details = null }, title = { Text(selectedWord.written) }, text = {
@@ -75,9 +81,51 @@ import kotlinx.coroutines.launch
                     Button(onClick = onLearn, enabled = !limit && !saving, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.learn_title)) }
                 }
             }
+            item {
+                Text(
+                    stringResource(R.string.vocab_count, total, WordLesson.MAX_WORDS),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (total == 0) item {
+                Text(stringResource(R.string.vocab_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            corruption?.let { notice ->
+                item {
+                    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.errorContainer) {
+                        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.vocab_corrupt_title), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(
+                                    if (notice.preservedFileName != null) R.string.vocab_corrupt_body
+                                    else R.string.vocab_corrupt_body_unpreserved,
+                                ),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            TextButton(onClick = { repo.acknowledgeCorruption(); corruption = null }) {
+                                Text(stringResource(R.string.vocab_corrupt_dismiss))
+                            }
+                        }
+                    }
+                }
+            }
+            if (showSearch) item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { if (it.length <= 128) query = it },
+                    label = { Text(stringResource(R.string.vocab_search)) },
+                    keyboardOptions = KeyboardOptions(platformImeOptions = PlatformImeOptions(privateImeOptions = TYPED_SPELLING_IME_OPTION)),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (limit) item { Text(stringResource(R.string.vocab_limit)) }
-            if (document.learned.isNotEmpty()) item { Text(stringResource(R.string.learned_words), style = MaterialTheme.typography.titleSmall) }
-            items(document.learned, key = { it.id }) { word ->
+            if (query.isNotBlank() && learned.isEmpty() && entries.isEmpty()) item {
+                Text(stringResource(R.string.vocab_no_matches), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (learned.isNotEmpty()) item { Text(stringResource(R.string.learned_words), style = MaterialTheme.typography.titleSmall) }
+            items(learned, key = { it.id }) { word ->
                 Surface(onClick = { details = word.id }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(word.written, style = MaterialTheme.typography.titleMedium)
@@ -98,20 +146,34 @@ import kotlinx.coroutines.launch
                 item { OutlinedTextField(value = written, onValueChange = { if (it.length <= 256) written = it }, label = { Text(stringResource(R.string.sprich_writes)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(platformImeOptions = PlatformImeOptions(privateImeOptions = TYPED_SPELLING_IME_OPTION))) }
                 item {
-                    Button(enabled = !saving && spoken.isNotBlank() && written.isNotBlank() && !limit, modifier = Modifier.fillMaxWidth(), onClick = {
-                        saving = true
-                        scope.launch {
-                            try { repo.add(spoken, written); document = repo.document(); spoken = ""; written = ""; error = null }
-                            catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: VocabularyConflictException) { error = R.string.learn_conflict }
-                            catch (_: Exception) { error = R.string.vocab_save_failed }
-                            finally { saving = false }
-                        }
-                    }) { Text(stringResource(R.string.add_vocabulary)) }
+                    Button(
+                        enabled = !saving && spoken.isNotBlank() && written.isNotBlank() && !limit,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    repo.add(spoken, written)
+                                    document = repo.document()
+                                    spoken = ""
+                                    written = ""
+                                    error = null
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: VocabularyConflictException) {
+                                    error = R.string.learn_conflict
+                                } catch (_: Exception) {
+                                    error = R.string.vocab_save_failed
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(R.string.add_vocabulary)) }
                 }
             }
-            if (document.entries.isNotEmpty()) item { Text(stringResource(R.string.vocab_manual_rules), style = MaterialTheme.typography.titleSmall) }
-            items(document.entries, key = { it.spoken }) { entry ->
+            if (entries.isNotEmpty()) item { Text(stringResource(R.string.vocab_manual_rules), style = MaterialTheme.typography.titleSmall) }
+            items(entries, key = { it.spoken }) { entry ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(entry.written, style = MaterialTheme.typography.titleSmall); Text(entry.spoken, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     TextButton(enabled = !saving, onClick = {

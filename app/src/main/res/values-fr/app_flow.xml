@@ -1,0 +1,12 @@
+<resources>
+    <string name="select_keyboard_description">Choisissez Sprich dans le sélecteur de clavier Android pour dicter dans vos applications.</string>
+    <string name="offline_files_description">Téléchargez les fichiers une fois pour dicter hors ligne en français, en anglais, en allemand et en espagnol.</string>
+    <string name="setup_save_failed">Impossible d’enregistrer la progression. Réessayez.</string>
+    <string name="setup_loading">Vérification de la configuration…</string>
+    <string name="open_voice_settings">Ouvrir les réglages de saisie vocale</string>
+    <string name="practice_field">Texte d’exercice</string>
+    <string name="sprich_phone_language">Langue de l’appareil</string>
+    <string name="sprich_phone_language_description">Ouvrez les paramètres de langue Android de cet appareil.</string>
+    <string name="clear_data_in_progress">Suppression en cours…</string>
+    <string name="checking_speech_files">Vérification des fichiers de reconnaissance vocale…</string>
+</resources>

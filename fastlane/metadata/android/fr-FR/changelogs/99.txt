@@ -1,0 +1,1 @@
+À l’ouverture du clavier, Sprich vérifie les deux modèles vocaux en parallèle. Vous pouvez commencer à parler pendant leur chargement. Si l’accès au micro est désactivé, la barre vous guide pour le rétablir.
