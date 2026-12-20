@@ -566,7 +566,7 @@ class SprichIME : InputMethodService() {
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
             val hint = TextView(this).apply {
-                text = uiString(com.sprich.app.R.string.ime_idle_hint)
+                text = uiString(R.string.ime_loading_settings)
                 setTextColor(hintColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 gravity = Gravity.CENTER
@@ -912,11 +912,7 @@ class SprichIME : InputMethodService() {
             if (isListening && !tapCancelsWork()) {
                 showStaticMessage(
                     if (whisperMode) com.sprich.app.R.string.ime_whisper_listening else com.sprich.app.R.string.ime_listening,
-                    when {
-                        apiHint -> R.string.ime_cloud_listening
-                        runtimeConfig?.refinementMode?.let { it != RefinementMode.OFF } == true -> R.string.ime_ready_cleanup
-                        else -> R.string.ime_ready_local
-                    },
+                    ImeBarAction.listeningHint(apiHint, refinementMode != RefinementMode.OFF),
                     strings,
                 )
                 statusText?.setTextColor(statusColor)
@@ -938,6 +934,7 @@ class SprichIME : InputMethodService() {
                 showStaticMessage(
                     if (whisperMode) com.sprich.app.R.string.ime_whisper_start else com.sprich.app.R.string.ime_start,
                     when {
+                        runtimeConfig == null -> R.string.ime_loading_settings
                         apiHint -> R.string.ime_api_idle_hint
                         refinementMode != RefinementMode.OFF -> R.string.ime_cleanup_idle_hint
                         !FieldLearningPolicy.allowsInstantStart(currentInputEditorInfo?.imeOptions ?: 0) -> R.string.ime_private_hint
@@ -1934,7 +1931,9 @@ class SprichIME : InputMethodService() {
                     Log.w("SprichIME", "UI Catching up — suppressed=${catchingUpSuppressedOnsets.get()} rejected=${catchingUpRejectedOnsets.get()} depth=${queueDepth.get()}")
                 } else {
                     if (session.state.value is SessionState.Listening || session.state.value is com.sprich.app.input.lifecycle.SessionState.Speech || session.state.value is com.sprich.app.input.lifecycle.SessionState.Finalizing) {
-                        showStaticMessage(com.sprich.app.R.string.ime_listening, com.sprich.app.R.string.ime_idle_hint)
+                        // A drained queue may belong to a provider, cleanup or whisper session.
+                        // Reuse the current route's state instead of claiming local-only processing.
+                        refreshSessionUi()
                     }
                 }
             } catch (_: Exception) {}

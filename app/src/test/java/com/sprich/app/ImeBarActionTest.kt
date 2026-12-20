@@ -4,6 +4,7 @@ import com.sprich.app.input.ime.ImeBarAction
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assert.assertEquals
 
 class ImeBarActionTest {
     @Test fun setupPermissionAndApiDeadEndsOpenSprich() {
@@ -25,5 +26,12 @@ class ImeBarActionTest {
             R.string.ime_no_speech,
             R.string.ime_insert_failed,
         )) assertFalse(status.toString(), ImeBarAction.opensSetup(status))
+    }
+
+    @Test fun onlyLocalDictationWithoutRemoteCleanupShowsLocalOnly() {
+        assertEquals(R.string.ime_ready_local, ImeBarAction.listeningHint(false, false))
+        assertEquals(R.string.ime_ready_cleanup, ImeBarAction.listeningHint(false, true))
+        assertEquals(R.string.ime_cloud_listening, ImeBarAction.listeningHint(true, false))
+        assertEquals(R.string.ime_cloud_listening, ImeBarAction.listeningHint(true, true))
     }
 }

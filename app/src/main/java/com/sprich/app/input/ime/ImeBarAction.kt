@@ -13,4 +13,10 @@ internal object ImeBarAction {
     )
 
     fun opensSetup(status: Int): Boolean = status in setupStatuses
+
+    fun listeningHint(remoteAudio: Boolean, remoteCleanup: Boolean): Int = when {
+        remoteAudio -> R.string.ime_cloud_listening
+        remoteCleanup -> R.string.ime_ready_cleanup
+        else -> R.string.ime_ready_local
+    }
 }
