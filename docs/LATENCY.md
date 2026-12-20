@@ -10,7 +10,7 @@ Native fixture checks additionally report model inference time, process CPU time
 
 Implementation deliberately waits for a pause, serializes native work and preserves editor authority. It does not trade these safeguards for a shorter benchmark. Local speech classification uses the bundled Silero detector; energy-only classification retained for experimental remote mode is not a production acoustic acceptance result.
 
-Current numbers, artifact hashes, device conditions and limitations belong in [release/REVIEW.md](../release/REVIEW.md), not permanent latency promises.
+See [RC22](../release/RC22.md) for current opening measurements, APK identity and test conditions. The acoustic results below describe RC20.
 
 ## Measured 2026-10-26 (release `1.0.0-rc20`, TCL T807D, Android 16)
 

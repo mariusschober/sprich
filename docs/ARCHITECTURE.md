@@ -13,7 +13,13 @@ AudioRecord (16 kHz mono PCM16)
   → authority check → at most one irreversible editor mutation
 ```
 
-All production providers are disabled until verified through the actual service path. Debug-only settings retain optional BYOK experiments. A successful API-primary route must not load or decode local models; credentialed requests never follow redirects. Saving/testing a key does not enable transcription or refinement.
+Optional voice and writing providers require separate successful checks and explicit activation. A successful API-primary route skips local speech decoding. Credentialed requests never follow redirects. See [Personal APIs](PERSONAL_APIS.md) for what each provider receives.
+
+## Opening the keyboard
+
+The process checks Canary and Whisper Tiny concurrently under separate installation locks. The keyboard can prepare the bundled voice detector during those checks. Local capture waits for a verified route, a visible permitted field, live editor context and microphone permission. It can start before both recognizers have loaded. The language and transcription engines load sequentially to bound peak memory.
+
+Measure recorder activity separately from Android’s keyboard animation and from final insertion. See [RC22](../release/RC22.md) for all three evidence boundaries.
 
 ## Ownership and cancellation
 
