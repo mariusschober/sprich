@@ -6,9 +6,9 @@ Voice dictation for Android. Speak English, German, Spanish or French into the a
 
 ## Use it
 
-1. Open Sprich, allow microphone access and enable its keyboard.
+1. Open Sprich and allow microphone access. Choose whether listening starts automatically.
 2. Download Automatic (270 MB; Whisper Tiny language detection + Canary). Accurate reuses the same Canary files and needs no extra download.
-3. Select Sprich in a text field and start speaking. It listens as soon as the keyboard opens. Pause to insert a sentence; tap the bar to finish.
+3. Enable and select Sprich as your keyboard. In a text field, speak when the bar says “Listening…”. With automatic start off, tap the bar first. Pause to insert a sentence; tap the bar to finish.
 4. Use the keyboard button to return to your regular keyboard.
 
 Swipe left quickly to delete one word or symbol. A longer or slower swipe deletes the last phrase; hold at the end to keep deleting sentences. Swipe right to toggle Whisper mode, up out of the bar for your typing keyboard, or down to hide Sprich. Undo appears after a deletion, and holding the bar for 2½ seconds opens Settings. Moving the cursor or changing a selection stops listening and cancels words that have not been inserted. Password and PIN fields do not permit dictation. Spoken editing and personal vocabulary are in Settings.
@@ -24,18 +24,19 @@ Use JDK 17+, SDK 36 and NDK 27.0.12077973. Configure the SDK with Android Studio
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 python3 scripts/verify-locales.py
-./gradlew -PsprichVersionCode=90 -PsprichVersionName=1.0.0-rc15 \
+./gradlew -PsprichVersionCode=98 -PsprichVersionName=1.0.0-rc21 \
   :app:lintRelease :app:assembleRelease :app:writeReleaseDependencyInventory
 python3 scripts/verify-inputs.py --inventory app/build/reports/release-runtime-dependencies.tsv
 python3 scripts/verify-release.py app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-Choose an unused, increasing version code for distribution. Version 90 identifies this unpublished multilingual QA candidate. Release packaging requires explicit version inputs. Without signing configuration, outputs are unsigned. See [release/SIGNING.md](release/SIGNING.md) for first-time signing; the QA signing key is not a public distribution key.
+Choose an unused, increasing version code for distribution. Version 98 identifies this unpublished multilingual QA candidate. Release packaging requires explicit version inputs. Without signing configuration, outputs are unsigned. See [release/SIGNING.md](release/SIGNING.md) for first-time signing; the QA signing key is not a public distribution key.
 
 The release build uses R8 and resource shrinking. Large recognition models are downloaded, hash-checked and installed atomically. A 644 KB speech detector is bundled. Native runtime provenance and build instructions are in [native/README.md](native/README.md).
 
 ## Review material
 
+- [RC21 measurements and release decision](release/RC21.md), [branch review](docs/BRANCH_REVIEW_2026-12-20.md)
 - [Architecture](docs/ARCHITECTURE.md), [models and licenses](docs/MODELS.md), [privacy](docs/PRIVACY.md), [2026-10-25 recognition bake-off](docs/BAKEOFF_2026-10-25.md)
 - [API implementation and current focused evidence](docs/PERSONAL_APIS.md), [earlier core qualification](release/REVIEW.md), [known limitations](docs/KNOWN_LIMITATIONS.md), [measurement method](docs/LATENCY.md)
 - [Zapstore preparation](release/SUBMISSION.md), [listing configuration](zapstore.yaml), [screenshots and artwork](release/store/README.md)

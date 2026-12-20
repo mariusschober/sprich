@@ -1,0 +1,107 @@
+{
+  "source": "eac2680f08aa0ddac53601bd69492cbbc816c4cd",
+  "apk": "df42b283b9f723583fd9c9a015d7b93f2896243bca666387f6f15f6ad787fe44",
+  "staged": {
+    "status": "PASS",
+    "target": "com.sprich.app",
+    "versionCode": 98,
+    "debuggable": false,
+    "sdk": 36,
+    "pageSize": 4096,
+    "measurements": [
+      {
+        "mode": "vad",
+        "iteration": 0,
+        "ms": 80.965208,
+        "processCpuMs": 127,
+        "voicedWindows": 223,
+        "maxQuietProbability": 0.042866289615631104,
+        "pssKiB": 51872,
+        "nativeHeapBytes": 18364512
+      },
+      {
+        "mode": "lid",
+        "iteration": 0,
+        "ms": 332.005875,
+        "processCpuMs": 302,
+        "pssKiB": 257873,
+        "nativeHeapBytes": 243595280
+      },
+      {
+        "mode": "canary",
+        "iteration": 0,
+        "ms": 833.731168,
+        "processCpuMs": 1504,
+        "pssKiB": 410625,
+        "nativeHeapBytes": 428888976
+      }
+    ]
+  },
+  "inAppDownloadAirplaneMode": {
+    "status": "PASS",
+    "target": "com.sprich.app",
+    "versionCode": 98,
+    "debuggable": false,
+    "sdk": 36,
+    "pageSize": 4096,
+    "measurements": [
+      {
+        "mode": "vad",
+        "iteration": 0,
+        "ms": 51.003167,
+        "processCpuMs": 87,
+        "voicedWindows": 223,
+        "maxQuietProbability": 0.042866289615631104,
+        "pssKiB": 48759,
+        "nativeHeapBytes": 18383744
+      },
+      {
+        "mode": "lid",
+        "iteration": 0,
+        "ms": 674.972958,
+        "processCpuMs": 549,
+        "pssKiB": 252752,
+        "nativeHeapBytes": 243610240
+      },
+      {
+        "mode": "canary",
+        "iteration": 0,
+        "ms": 992.820417,
+        "processCpuMs": 1664,
+        "pssKiB": 398338,
+        "nativeHeapBytes": 428904112
+      }
+    ]
+  },
+  "installedSHA256": {
+    "canary/decoder.int8.onnx": "e41a2ab9c0c2fe81a1e8ade5a45fb02a74bc4db7d1f91b89a54a25e2cf79cba2",
+    "canary/encoder.int8.onnx": "7a75b4e2a5857a6dcc0819503bbe3fad66943db4a3ccf21d3f27c633667d303f",
+    "canary/tokens.txt": "2dae6fc7815f9640645e0c765522b278ee0cef49b482d91f6913e334628d3e77",
+    "whisper-tiny/tiny-decoder.int8.onnx": "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925",
+    "whisper-tiny/tiny-encoder.int8.onnx": "d24fb083ae3b1041fc24e97971d60e280c9342201fbb67b0ab428a8b4a51a434",
+    "whisper-tiny/tiny-tokens.txt": "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+  },
+  "zspQaCopy": {
+    "ok": true,
+    "operation": "check",
+    "apk": {
+      "app_id": "com.sprich.app",
+      "name": "Sprich",
+      "version_name": "1.0.0-rc21",
+      "version_code": 98,
+      "certificate_hash": "3af50cab6e0515f478413e79786958671913b2cae67037defe537bb1e7465069",
+      "hash": "df42b283b9f723583fd9c9a015d7b93f2896243bca666387f6f15f6ad787fe44"
+    },
+    "listed": false,
+    "proof": null,
+    "published_version_code": 0,
+    "signer": null,
+    "authorized": false,
+    "next_step": {
+      "command": "zsp",
+      "reason": "Prove the app is yours.",
+      "requires_human": true
+    },
+    "warnings": []
+  }
+}

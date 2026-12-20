@@ -9,7 +9,7 @@ The manifest in `app/src/main/java/com/sprich/app/models/manager/ModelManifest.k
 | Accurate | NVIDIA Canary 180M Flash INT8, explicit language | *(same archive as Automatic)* | CC-BY-4.0 model; Apache-2.0 sherpa conversion/runtime |
 | Bundled detector | Silero VAD, 16 kHz, single CPU thread | 643,854 uncompressed | MIT, Silero Team |
 
-Automatic downloads language identification (Whisper Tiny, 116 MB) and the Canary recognizer (154 MB) in one action: 270,016,189 bytes total. It detects the language per utterance and decodes with Canary in that language; if detection fails or is unsupported the utterance is not inserted (fail-closed, no guessed language). Accurate uses the same Canary files with an explicitly selected EN/DE/ES/FR and therefore needs no additional download once Automatic is installed. No speculative decode runs in the production IME.
+Automatic downloads language identification (Whisper Tiny, 116 MB) and the Canary recognizer (154 MB) in one action: 269,897,189 bytes total. It detects the language per utterance and decodes with Canary in that language; if detection fails or is unsupported the utterance is not inserted (fail-closed, no guessed language). Accurate uses the same Canary files with an explicitly selected EN/DE/ES/FR and therefore needs no additional download once Automatic is installed. No speculative decode runs in the production IME.
 
 The 1.0 configuration deliberately uses no NVIDIA NGC-licensed FastConformer model. Its license terms bar redistribution, so the previous Automatic recognizer was removed from the production manifest and download flow on 2026-10-25; the executable manifest is the source of truth for what can be downloaded.
 

@@ -10,11 +10,11 @@ Sprich is a voice keyboard for Android. Dictate in your notes, messages and othe
 • Optional writing cleanup and API recognition with your own keys.
 • No Sprich account, subscription, ads or analytics.
 
-Download the speech files once, then dictate offline. Automatic needs about 219 MB; Accurate is an optional 154 MB download. Your voice stays on your phone when personal APIs are off.
+Download Automatic once (about 270 MB) to dictate offline in all four languages. Accurate uses the same speech files. If you only need one language, choose Accurate in Settings for a smaller download (about 154 MB).
 
 Want writing cleanup or API recognition? Choose a provider, paste your own key and check the connection. Each option stays off until you explicitly enable it. Requests go directly to that provider; Sprich has no server in between. Provider charges and data policies apply. Meta and custom integrations are experimental.
 
-Start speaking as soon as Sprich opens. Instant listening is on from setup and can be turned off in Settings. Pause to insert your words, and tap the bar to finish. Moving the cursor or leaving the field stops listening and cancels words that have not been inserted. Dictation is unavailable in password and PIN fields.
+Start speaking when the bar says “Listening…”. Instant listening is on from setup and can be turned off in Settings. Pause to insert your words, and tap the bar to finish. Moving the cursor or leaving the field stops listening and cancels words that have not been inserted. Dictation is unavailable in password and PIN fields.
 
 Requires an ARM64 phone with Android 8.0 or later. The interface supports English, German, French and Spanish and follows your Android language. This is a release candidate; speech recognition can make mistakes, so review your text before sending it.
 

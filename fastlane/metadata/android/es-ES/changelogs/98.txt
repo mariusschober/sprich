@@ -1,0 +1,1 @@
+Sprich comprueba los archivos de voz antes de cambiar de teclado. La barra indica cuándo hablar y te ayuda a completar la configuración. Ahora puedes buscar en tu vocabulario y volver al último idioma usado en Preciso.

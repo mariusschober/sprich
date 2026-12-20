@@ -1,25 +1,15 @@
 # Zapstore listing assets
 
-The root [zapstore.yaml](../../zapstore.yaml) is the prepared listing. English, German, French and Spanish copy lives in [fastlane/metadata/android](../../fastlane/metadata/android), a format understood by `zsp`; current screenshot exports are English.
+The [beta listing](../../zapstore.yaml) references the English images in [Fastlane](../../fastlane/metadata/android/en-US/images). English, German, French and Spanish listing copy is available. Check the actual catalog rendering and approve the images against the permanent-key build before publication.
 
-**Current UI screenshots: NOT MEASURED.** The carousel below depicts rc8, before the Home, notices and personal-API redesign. Replace it with screenshots of the final signed candidate before publishing.
+These are unedited 1080 × 2340 screen captures of Sprich 1.0.0-rc21 (98), non-debuggable QA-signed ARM64 build from eac2680. A disposable Android 16 emulator used the default English interface, font scale 1.0, an empty vocabulary and no personal content. The first four numbered files used preinstalled models. The keyboard image shows a live recorder in the practice field after both in-app downloads with airplane mode on. It demonstrates the listening state only.
 
-- `icon.png`: 512 × 512 RGBA, from the actual launcher paths. Editable source: [icon.svg](icon.svg).
-- `featureGraphic.png`: 1024 × 500 RGB, optional promotional artwork. Editable source: [feature-graphic.svg](feature-graphic.svg). The configured Zapstore carousel uses genuine screenshots.
-- Five screenshots: actual non-debuggable 1.0.0-rc8 (83) UI at 1080 × 1920 on the disposable API 36 ARM64 emulator. No personal accounts, notification content, phone frames or marketing overlays.
+## Carousel order and alt text
 
-The notebook sentence in the keyboard image is public demonstration text entered for the capture; this is UI evidence, not a recognition accuracy result. Speech files were restored after the clear-data test; these captures are not fresh-download evidence. These screenshot files show the English interface; the app also provides German, French and Spanish.
+1. A stop button, “Listening…” and a keyboard switch appear below the empty Sprich practice field.
+2. Sprich is ready to dictate on device in English, German, Spanish and French.
+3. Settings shows Automatic selected, offline speech files ready and writing cleanup off.
+4. Personal vocabulary offers a guided word lesson or a manually added rule.
+5. The Sprich welcome screen explains the one-time download and optional online services.
 
-SVG exports used Sharp 0.35.4. Screenshots preserve captured pixels; RGB export does not resize, retouch or replace UI.
-
-Carousel order and suggested alt text:
-
-1. Sprich's compact voice keyboard below a practice field containing a notebook sentence.
-2. Sprich ready to dictate in English, German, Spanish and French.
-3. Automatic and Accurate choices with speech files ready for offline use.
-4. Personal vocabulary fields for choosing how a name or phrase is written.
-5. Sprich introduction with offline dictation and a Get started button.
-
-Feature graphic: Sprich offline dictation, Your words, on your phone, and a pink waveform.
-
-**Publisher approval and actual Zapstore rendering: NOT MEASURED.** These are prepared assets, not evidence of relay acceptance.
+The existing 512 × 512 icon uses the launcher paths in [icon.svg](icon.svg). The optional 1024 × 500 [feature graphic](feature-graphic.svg) is outside the configured carousel. The SVG exports used Sharp 0.35.4.

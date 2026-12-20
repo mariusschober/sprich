@@ -1,0 +1,1 @@
+Sprich prüft die Sprachdateien vor dem Tastaturwechsel. Die Leiste zeigt, wann du lossprechen kannst, und führt dich bei Problemen direkt zur Einrichtung. Du kannst dein Wörterbuch durchsuchen. „Präzise“ merkt sich deine letzte Sprache.
