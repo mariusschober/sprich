@@ -76,6 +76,9 @@ import com.sprich.app.speech.refinement.OpenAiCompatibleRefinementProvider
 import com.sprich.app.speech.refinement.RefinementValidator
 import com.sprich.app.storage.ApiSecretStore
 import com.sprich.app.storage.Preferences
+import com.sprich.app.R
+import com.sprich.app.models.manager.ModelManager
+import com.sprich.app.models.manager.ModelStatus
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
@@ -122,8 +125,15 @@ class SprichIME : InputMethodService() {
         strings: android.content.res.Resources = uiResources(),
     ) {
         staticMessageIds = title to hint
-        statusText?.text = strings.getString(title)
-        (statusText?.tag as? TextView)?.text = strings.getString(hint)
+        statusText?.let { label ->
+            val titleText = strings.getString(title)
+            if (label.text != titleText) label.text = titleText
+            (label.tag as? TextView)?.let {
+                val hintText = strings.getString(hint)
+                if (it.text != hintText) it.text = hintText
+            }
+        }
+        indicator?.render(title, isApiPalette(), isDark())
     }
 
     private fun refreshLocalizedMessage() {
@@ -133,6 +143,7 @@ class SprichIME : InputMethodService() {
             ?: refreshSessionUi()
     }
 
+    private val models by lazy { ModelManager(applicationContext) }
     private lateinit var prefs: Preferences
     private lateinit var latency: LatencyTracker
     private lateinit var session: DictationSession
@@ -357,18 +368,12 @@ class SprichIME : InputMethodService() {
     private var transcriptionCoordinator: TranscriptionCoordinator? = null
     private var deletionGesture: EditorActionController.DeletionGesture? = null
     private var gesturePreview = BarGestureRecognizer.Preview.NONE
+    private var messageBeforeGesture: Pair<Int, Int>? = null
     private var statusBeforeGesture: CharSequence? = null
     private var hintBeforeGesture: CharSequence? = null
     private var pillViewRef: VoiceGestureBar? = null
     private var whisperBadge: TextView? = null
     private var undoButton: View? = null
-    /**
-     * U03 recovery (plan §9.6). The app-scoped [SprichApp.recoveryDrafts] store backs the Home
-     * review/discard card; it is bounded (one draft, 16k chars, 120 s) and cleared on lock.
-     * The old in-memory same-field retry copy was unreachable by construction and has been
-     * removed (see KNOWN_LIMITATIONS: recovery text retention).
-     */
-    private var screenOffReceiver: android.content.BroadcastReceiver? = null
     /**
      * U02 correction sheet (§9.5). [correctionTarget] is the exact-span target
      * captured at sheet open; [correctionUndo] the one-step undo proof after
@@ -397,7 +402,6 @@ class SprichIME : InputMethodService() {
     private val whisperMode get() = runtimeConfig?.whisperMode == true
     // Liquid visual state driven by mic RMS
     @Volatile private var lastRms = 0f
-    private var lastVisualUpdateElapsed = 0L
     private var liquidBg: android.graphics.drawable.GradientDrawable? = null
     private var glowView: View? = null
     private var glowBg: android.graphics.drawable.GradientDrawable? = null
@@ -410,10 +414,11 @@ class SprichIME : InputMethodService() {
     // detected language (license-clean; FastConformer/NGC removed in T3).
     // Accurate explicit: the same Canary 180M Flash INT8 (fixed EN/DE/ES/FR).
     private val lidEngine by lazy {
-        com.sprich.app.speech.lid.WhisperLidEngine(this, (application as SprichApp).let { com.sprich.app.models.manager.ModelManager(it) })
+        com.sprich.app.speech.lid.WhisperLidEngine(this, models)
     }
 
     // Views — native View IME, full-bar tappable magical
+    private var indicator: VoiceIndicator? = null
     private var statusText: TextView? = null
     private var resultNotice: Int? = null
     private val liveUtterances = java.util.concurrent.ConcurrentHashMap<Long, LiveRemoteUtterance>()
@@ -422,7 +427,7 @@ class SprichIME : InputMethodService() {
     private var dotView: View? = null
     private var micContainer: View? = null
     private var rootView: View? = null
-    private var waveform: LinearLayout? = null
+    private var waveform: FrameLayout? = null
     private var waveformBars: List<View> = emptyList()
     private var waveformJob: Job? = null
     private var pulseAnimator: android.animation.ValueAnimator? = null
@@ -437,27 +442,9 @@ class SprichIME : InputMethodService() {
             composition = CompositionManager()
             fieldController = FieldSessionController(session, composition)
             audio = AudioCapture(ringSeconds = 1)
-            // U03: screen lock clears recovery state (store contract) + hides retry.
-            try {
-                screenOffReceiver = object : android.content.BroadcastReceiver() {
-                    override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-                        try {
-                            (application as? SprichApp)?.let { it.recoveryDrafts.onLock(); it.noteRecoveryChanged() }
-                        } catch (_: Exception) {}
-                    }
-                }
-                androidx.core.content.ContextCompat.registerReceiver(
-                    this,
-                    screenOffReceiver,
-                    android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF),
-                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
-                )
-            } catch (_: Exception) {
-                screenOffReceiver = null
-            }
             vad = Vad()
             speechPresence = com.sprich.app.core.vad.SpeechPresence(assets)
-            engine = CanaryEngine(this, com.sprich.app.models.manager.ModelManager(this))
+            engine = CanaryEngine(this, models)
             // Neutral collector requires no engine ownership; coordinator will be created after engines lazy init
             scope.launch { try { vocabRepo.load() } catch (_: Exception) {} }
 
@@ -474,15 +461,13 @@ class SprichIME : InputMethodService() {
                             refreshSessionUi()
                             if (resume) startJob = scope.launch { startDictationIfNeeded() }
                         }
-                        Log.i("SprichIME", "runtimeConfig snapshot $snap")
+                        if (isInputViewShown && !isDictationRunning()) refreshSessionUi()
                     }
                 } catch (e: Exception) { Log.w("SprichIME", "runtimeConfig collect fail", e) }
             }
             scope.launch {
                 ApiHttp.permissionEpoch.drop(1).collect { stopDictation(StopReason.CURSOR_MOVED) }
             }
-            // One-time legacy credential migration (P0-3 fail-closed)
-            scope.launch { try { com.sprich.app.storage.LegacyApiCredentialMigrator.migrateIfNeeded(prefs, ApiSecretStore(this@SprichIME)) } catch (e: Exception) { Log.w("SprichIME", "legacy migration failed", e) } }
             // Start single long-lived finalization actor (no lost-wakeup race)
             startFinalizationActor()
 
@@ -526,10 +511,10 @@ class SprichIME : InputMethodService() {
                 androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
                     val navBottom = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.navigationBars() or androidx.core.view.WindowInsetsCompat.Type.captionBar()).bottom
                     val bottomInset = navBottom
-                    v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottomInset + dp(12))
+                    v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottomInset + dp(6))
                     insets
                 }
-                setPadding(0, dp(8), 0, dp(12))
+                setPadding(0, dp(4), 0, dp(6))
                 addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) { androidx.core.view.ViewCompat.requestApplyInsets(v) }
                     override fun onViewDetachedFromWindow(v: View) { stopVisualLane() }
@@ -548,9 +533,9 @@ class SprichIME : InputMethodService() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = pillBg
-                elevation = dp(4).toFloat()
+                elevation = dp(1).toFloat()
                 minimumHeight = dp(76)
-                setPadding(dp(16), dp(14), dp(8), dp(14))
+                setPadding(dp(12), dp(10), dp(8), dp(10))
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
                     gravity = Gravity.CENTER
                     marginStart = dp(16)
@@ -576,7 +561,7 @@ class SprichIME : InputMethodService() {
             val status = TextView(this).apply {
                 text = uiString(com.sprich.app.R.string.ime_start)
                 setTextColor(statusColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 gravity = Gravity.CENTER
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 isSingleLine = false
@@ -586,16 +571,14 @@ class SprichIME : InputMethodService() {
             val hint = TextView(this).apply {
                 text = uiString(com.sprich.app.R.string.ime_idle_hint)
                 setTextColor(hintColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 gravity = Gravity.CENTER
                 isSingleLine = false
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
             }
             // Passionate liquid bar — small 36dp gradient line + glow layer, colorful by RMS
-            val wave = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+            val wave = FrameLayout(this).apply {
                 visibility = View.INVISIBLE
                 clipChildren = false
                 clipToPadding = false
@@ -606,7 +589,7 @@ class SprichIME : InputMethodService() {
             // Glow: same gradient behind the bar, scaled up — neon halo, no blur cost (palette-aware init)
             val initIsApi = isApiPalette()
             val glow = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(3)).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(42), dp(3)).apply {
                     gravity = Gravity.CENTER
                 }
                 val bg = GradientDrawable().apply {
@@ -617,12 +600,10 @@ class SprichIME : InputMethodService() {
                 }
                 background = bg
                 alpha = 0f
-                pivotX = 0.5f
-                pivotY = 0.5f
             }
             glowBg = glow.background as? GradientDrawable
             val liquidBar = View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(36), dp(3)).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(42), dp(3)).apply {
                     gravity = Gravity.CENTER
                 }
                 val bg = GradientDrawable().apply {
@@ -664,8 +645,6 @@ class SprichIME : InputMethodService() {
                 }
                 background = bg
                 alpha = 0f
-                pivotX = 0.5f
-                pivotY = 0.5f
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
                     gravity = Gravity.CENTER
                     marginStart = dp(16)
@@ -688,10 +667,13 @@ class SprichIME : InputMethodService() {
                     info.className = "android.widget.Button"
                     info.contentDescription = (if (whisperMode) uiString(com.sprich.app.R.string.whisper_mode) + ". " else "") + "${status.text}. ${hint.text}"
                     info.removeAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK)
-                    if (!isPasswordField) {
+                    if (isPasswordField) {
+                        info.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat(
+                            android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, uiString(R.string.switch_keyboard)))
+                    } else {
                         info.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat(
                             android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,
-                            uiString(when { tapCancelsWork() -> com.sprich.app.R.string.cancel; isDictationRunning() -> com.sprich.app.R.string.ime_stop_action; else -> com.sprich.app.R.string.ime_start_action })))
+                            uiString(when { opensSetup() -> R.string.ime_open_setup_action; tapCancelsWork() -> com.sprich.app.R.string.cancel; isDictationRunning() -> com.sprich.app.R.string.ime_stop_action; else -> com.sprich.app.R.string.ime_start_action })))
                         info.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat(com.sprich.app.R.id.action_delete_word, uiString(com.sprich.app.R.string.ime_delete_unit_preview)))
                         info.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat(com.sprich.app.R.id.action_delete_phrase, uiString(com.sprich.app.R.string.ime_delete_sentence_preview)))
                         info.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat(com.sprich.app.R.id.action_whisper_mode, uiString(if (whisperMode) com.sprich.app.R.string.ime_whisper_off_action else com.sprich.app.R.string.ime_whisper_on_action)))
@@ -758,6 +740,9 @@ class SprichIME : InputMethodService() {
             pill.clipToPadding = false
             textBlock.clipChildren = false
             textBlock.clipToPadding = false
+            indicator = VoiceIndicator(this).also {
+                pill.addView(it, LinearLayout.LayoutParams(dp(40), dp(40)))
+            }
             pill.addView(textBlock)
             pill.addView(undo)
             pill.addView(correct)
@@ -894,10 +879,13 @@ class SprichIME : InputMethodService() {
     private fun refreshSessionUi() {
         if (!::session.isInitialized || dismissing || gesturePreview != BarGestureRecognizer.Preview.NONE) return
         val state = session.state.value
-        if (state is SessionState.Error) return
+        if (state is SessionState.Error) {
+            stopVisualLane()
+            waveform?.visibility = View.INVISIBLE
+            auraView?.alpha = 0f
+            return
+        }
         updateImeUi(isDictationRunning())
-        // Affordances (undo/retry/correction) follow session + editor state.
-        try { updateEditingControls() } catch (_: Exception) {}
         if (state is SessionState.Preparing) {
             showStaticMessage(com.sprich.app.R.string.ime_preparing, com.sprich.app.R.string.ime_loading_hint)
         } else if (state is SessionState.Finalizing && !utteranceActive.get()) {
@@ -912,7 +900,7 @@ class SprichIME : InputMethodService() {
         try {
             val strings = uiResources()
             val dark = isDark()
-            statusText?.maxLines = 2
+            if (statusText?.maxLines != 2) statusText?.maxLines = 2
             statusText?.ellipsize = android.text.TextUtils.TruncateAt.END
             val statusColor = if (dark) Color.parseColor("#F5F5F3") else Color.parseColor("#111111")
             // Hint reflects active pipeline: API vs Local — adds quiet trust signal without clutter
@@ -924,10 +912,14 @@ class SprichIME : InputMethodService() {
                 micContainer?.contentDescription = strings.getString(com.sprich.app.R.string.ime_password)
                 return
             }
-            if (isListening) {
+            if (isListening && !tapCancelsWork()) {
                 showStaticMessage(
                     if (whisperMode) com.sprich.app.R.string.ime_whisper_listening else com.sprich.app.R.string.ime_listening,
-                    if (apiHint) com.sprich.app.R.string.ime_cloud_listening else com.sprich.app.R.string.ime_stop_hint,
+                    when {
+                        apiHint -> R.string.ime_cloud_listening
+                        runtimeConfig?.refinementMode?.let { it != RefinementMode.OFF } == true -> R.string.ime_ready_cleanup
+                        else -> R.string.ime_ready_local
+                    },
                     strings,
                 )
                 statusText?.setTextColor(statusColor)
@@ -948,7 +940,12 @@ class SprichIME : InputMethodService() {
                 stopVisualLane()
                 showStaticMessage(
                     if (whisperMode) com.sprich.app.R.string.ime_whisper_start else com.sprich.app.R.string.ime_start,
-                    when { apiHint -> com.sprich.app.R.string.ime_api_idle_hint; runtimeConfig?.refinementMode != null && runtimeConfig?.refinementMode != RefinementMode.OFF -> com.sprich.app.R.string.ime_cleanup_idle_hint; else -> com.sprich.app.R.string.ime_idle_hint },
+                    when {
+                        apiHint -> R.string.ime_api_idle_hint
+                        refinementMode != RefinementMode.OFF -> R.string.ime_cleanup_idle_hint
+                        !FieldLearningPolicy.allowsInstantStart(currentInputEditorInfo?.imeOptions ?: 0) -> R.string.ime_private_hint
+                        else -> R.string.ime_idle_hint
+                    },
                     strings,
                 )
                 statusText?.setTextColor(statusColor)
@@ -986,18 +983,22 @@ class SprichIME : InputMethodService() {
         val cb = object : android.view.Choreographer.FrameCallback {
             var t0 = android.os.SystemClock.elapsedRealtime()
             var breathPhase = 0f
+            var lastLevel = -1
             override fun doFrame(frameTimeNanos: Long) {
                 if (!visualRunning) return
                 try {
                     val rms = visualRms
                     val now = android.os.SystemClock.elapsedRealtime()
                     val dt = (now - t0) / 1000f
-                    breathPhase += dt * 1.8f // ~0.9Hz breath when silent
+                    breathPhase += dt * .6f
                     t0 = now
                     if (rms > 0.0012f) {
-                        updateLiquidVisual(rms)
+                        val level = (rms.coerceIn(0f, .05f) * 1280).toInt()
+                        if (level != lastLevel) updateLiquidVisual(rms)
+                        lastLevel = level
                     } else {
-                        // Deterministic breath — sine, not random
+                        if (lastLevel >= 0) { updateLiquidVisual(0f); lastLevel = -1 }
+                        // Follow quiet input at a lower frame rate.
                         val breath = 0.5f + 0.5f * kotlin.math.sin(breathPhase * 2f * kotlin.math.PI.toFloat())
                         val s = 0.88f + breath * 0.14f
                         dotView?.scaleX = s
@@ -1009,7 +1010,7 @@ class SprichIME : InputMethodService() {
                     // waveform breath when listening silently
                     waveform?.alpha = if (rms > 0.0012f) 0.95f else 0.92f + breathPhase.let { 0.04f * kotlin.math.sin(it) }
                 } catch (_: Exception) {}
-                try { android.view.Choreographer.getInstance().postFrameCallbackDelayed(this, 33) } catch (_: Exception) {}
+                try { android.view.Choreographer.getInstance().postFrameCallbackDelayed(this, if (visualRms > .0012f) 32L else 80L) } catch (_: Exception) {}
             }
         }
         visualFrameCallback = cb
@@ -1069,7 +1070,11 @@ class SprichIME : InputMethodService() {
         if (ownSelections.consumeIfOwned(newSelStart, newSelEnd) && editorStillOwned()) return
         val authority = editorAuthority
         if (authority != null && selection == (authority.selectionStart to authority.selectionEnd) && editorStillOwned()) return
-        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd || authority != null) cancelForEditorChange()
+        if (oldSelStart != newSelStart || oldSelEnd != newSelEnd || authority != null) {
+            cancelForEditorChange()
+            editorAuthority = EditorSnapshot.read(currentInputConnection)
+            updateEditingControls()
+        }
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
@@ -1139,18 +1144,18 @@ class SprichIME : InputMethodService() {
             if (isInputViewShown) refreshLocalizedMessage()
         }, 300L)
         if (isPassword(info)) return
-        if (!FieldLearningPolicy.allowsInstantStart(info?.imeOptions ?: 0)) {
-            Log.i("SprichIME", "instant start skipped: field opted out of personalized learning")
-            return
-        }
         if (info?.packageName == packageName && info.privateImeOptions == com.sprich.app.ui.vocab.TYPED_SPELLING_IME_OPTION) {
             switchToTypingKeyboard()
+            return
+        }
+        if (!FieldLearningPolicy.allowsInstantStart(info?.imeOptions ?: 0)) {
+            Log.i("SprichIME", "instant start skipped: field opted out of personalized learning")
             return
         }
         startJob?.cancel()
         startJob = scope.launch {
             val snap = runtimeConfigFlow.first { it != null }!!
-            if (snap.instantMode) { delay(40); if (isInputViewShown) startDictationIfNeeded() }
+            if (snap.instantMode && isInputViewShown && !isDictationRunning()) startDictationIfNeeded()
         }
     }
 
@@ -1210,11 +1215,6 @@ class SprichIME : InputMethodService() {
         try { pendingChannel.close() } catch (_: Exception) {}
         // P03: invalidate and discard all lane state.
         try { utteranceQueue.cancel() } catch (_: Exception) {}
-        try {
-            screenOffReceiver?.let { unregisterReceiver(it) }
-        } catch (_: Exception) {
-        }
-        screenOffReceiver = null
         try { closeCorrectionSheet() } catch (_: Exception) {}
         // Signal audio stop synchronously without join (join moved off-main)
         val retiredCapture = try { audio.requestStop() } catch (_: Exception) { null }
@@ -1255,8 +1255,20 @@ class SprichIME : InputMethodService() {
 
     private fun currentInputInfo(): EditorInfo? = try { currentInputEditorInfo } catch (_: Exception) { null }
 
+    private fun opensSetup() = !isPasswordField && !isDictationRunning() &&
+        staticMessageIds?.first?.let(ImeBarAction::opensSetup) == true
+
     private fun toggleDictation() {
         try {
+            if (isPasswordField) { switchToTypingKeyboard(); return }
+            if (opensSetup()) {
+                val action = when (staticMessageIds?.first) {
+                    R.string.api_key_missing, R.string.ime_api_config_failure -> com.sprich.app.ui.MainActivity.ACTION_OPEN_VOICE
+                    else -> com.sprich.app.ui.MainActivity.ACTION_OPEN_SETUP
+                }
+                openSprichSettings(action)
+                return
+            }
             Log.i("SprichIME", "toggle running=${isDictationRunning()} sessionState=${session.state.value} utterActive=${utteranceActive.get()}")
             if (isDictationRunning()) {
                 stopDictation(if (tapCancelsWork()) StopReason.CURSOR_MOVED else StopReason.USER_STOP)
@@ -1301,28 +1313,7 @@ class SprichIME : InputMethodService() {
                 showStaticMessage(com.sprich.app.R.string.ime_no_cursor, com.sprich.app.R.string.ime_no_cursor_hint)
                 return
             }
-            // Language handling: Automatic = Tiny LID + Canary with detected language, Accurate = Canary explicit
-            // Automatic requires BOTH Whisper Tiny LID and Canary (isAutomaticReady) when ON_DEVICE
-            // or LOCAL_API_FALLBACK. API_PRIMARY must NOT require local models (phase 4).
-            val requiresLocalForAuto = transcriptionMode == TranscriptionMode.ON_DEVICE || transcriptionMode == TranscriptionMode.LOCAL_API_FALLBACK
-            if (speechLanguage is SpeechLanguage.Auto && requiresLocalForAuto) {
-                // T3: Automatic = Whisper Tiny LID (98M) + Canary 180M Flash (198M). Both required.
-                val mmForCheck = try { com.sprich.app.models.manager.ModelManager(this) } catch (_: Exception) { null }
-                val lidReady = try { mmForCheck?.isWhisperTinyReady() == true } catch (_: Exception) { false }
-                val canaryReady = try { mmForCheck?.isCanaryReady() == true } catch (_: Exception) { false }
-                if (!lidReady || !canaryReady) {
-                    Log.w("SprichIME", "Auto language requested but Tiny LID/Canary not downloaded — explicit selection required (lid=$lidReady canary=$canaryReady)")
-                    try { session.error("language auto not supported without LID") } catch (_: Exception) {}
-                    showStaticMessage(com.sprich.app.R.string.ime_setup, com.sprich.app.R.string.ime_setup_hint)
-                    try { vibrateTick() } catch (_: Exception) {}
-                    writeDiagnostics("blocked Auto (no LID) resolved=${activeConfig.resolvedLanguageTag()} speechLanguage=$speechLanguage")
-                    return
-                }
-                Log.i("SprichIME", "Auto via Whisper Tiny LID + Canary 180M Flash — proceeding; LID detects EN/DE/ES/FR and Canary transcribes with the detected language")
-            } else if (speechLanguage is SpeechLanguage.Auto && transcriptionMode == TranscriptionMode.API_PRIMARY) {
-                Log.i("SprichIME", "API_PRIMARY with Auto — skipping local LID/Canary gate, provider handles language (Phase 4 independence)")
-                // Local fallback will be loaded lazily on remote failure if available
-            }
+            // Only a visible, authorized field may reach model preparation.
             if (session.state.value is SessionState.Listening || session.state.value is SessionState.Speech) {
                 Log.i("SprichIME", "start skipped already ${session.state.value} gen=${sessionGeneration.get()}")
                 return
@@ -1367,49 +1358,28 @@ class SprichIME : InputMethodService() {
             }
             showStaticMessage(com.sprich.app.R.string.ime_loading, com.sprich.app.R.string.ime_first_start)
 
-            // Route-aware loading — only load required engines, do NOT load Canary for Automatic. For API_PRIMARY, local not required.
             val routeForSession = determineRoute(snapAtStart.speechLanguage)
             val requiresLocalLoad = snapAtStart.transcriptionMode != TranscriptionMode.API_PRIMARY
-            val loadResult: Result<Unit> = if (!requiresLocalLoad && transcriptionMode == TranscriptionMode.API_PRIMARY) {
-                // API primary: no local model required for successful remote path; fallback loaded lazily on failure
-                val remoteCfg = buildRemoteSttConfig(snapAtStart)
-                if (remoteCfg == null) {
-                    Result.failure(Exception("Remote STT not configured — set base URL/model/API key in Settings"))
-                } else {
-                    // Verify credential exists — secure store only, legacy plaintext no longer supported (P0-4)
-                    val cred = withContext(Dispatchers.IO) { apiSecretStore.loadBoundSecret(remoteCfg.credentialRef, remoteCfg.providerId, remoteCfg.endpoint) ?: "" }
-                    if (cred.isBlank()) {
-                        Result.failure(Exception("Missing API key for ${remoteCfg.providerId} — add in Settings"))
-                    } else Result.success(Unit)
+            if (requiresLocalLoad) {
+                // Receipt verification is process-wide. Do not report missing files mid-hash.
+                models.awaitInitialRefresh()
+                if (!localRouteReady(routeForSession)) {
+                    failSession(generation, "Speech files unavailable", R.string.ime_setup, R.string.ime_setup_hint, null)
+                    return
                 }
-            } else when (routeForSession) {
-                is LocalAsrRoute.AutomaticCanary -> {
-                    // Automatic already validated LID+Canary readiness above; load language detection
-                    // first, then the Canary recognizer used with the detected language.
-                    val lidR = try { lidEngine.load().also { lidLoadAttempts.incrementAndGet() } } catch (e: Exception) { Result.failure(e) }
-                    if (lidR.isFailure) {
-                        lidR
-                    } else {
-                        try { engine.load().also { canaryLoadAttempts.incrementAndGet() } } catch (e: Exception) { Result.failure(e) }
-                    }
-                }
-                is LocalAsrRoute.AccurateCanary -> {
-                    try { engine.load().also { canaryLoadAttempts.incrementAndGet() } } catch (e: Exception) { Result.failure(e) }
+                speechPresence.prepare(snapAtStart.whisperMode)
+            } else {
+                val remote = buildRemoteSttConfig(snapAtStart)
+                if (remote == null || apiSecretStore.loadBoundSecret(remote.credentialRef, remote.providerId, remote.endpoint).isNullOrBlank()) {
+                    failSession(generation, "Voice API unavailable",
+                        if (remote == null) R.string.ime_api_config_failure else R.string.api_key_missing,
+                        R.string.ime_fix_api, null)
+                    return
                 }
             }
+            currentCoroutineContext().ensureActive()
             if (generation != sessionGeneration.get()) return
-            if (loadResult.isFailure) {
-                failSession(
-                    generation,
-                    "engine load failed route=$routeForSession mode=$transcriptionMode",
-                    com.sprich.app.R.string.ime_model_failed,
-                    com.sprich.app.R.string.ime_model_failed_hint,
-                    loadResult.exceptionOrNull(),
-                )
-                return
-            }
-            if (requiresLocalLoad) speechPresence.prepare(snapAtStart.whisperMode)
-            if (generation != sessionGeneration.get()) return
+            if (!isInputViewShown) { stopDictation(StopReason.WINDOW_HIDDEN); return }
             // Ensure coordinator exists
             if (localCoordinator == null) localCoordinator = LocalTranscriptionCoordinator(lidEngine, engine)
             // Housekeeping: unload unused resident engines if queue drained
@@ -1480,6 +1450,19 @@ class SprichIME : InputMethodService() {
                 session.onSpeechOnset()
             }
             Log.i("SprichIME", "dictation started generation=$generation engine=${engine.engineId}")
+            // Capture and VAD do not need a decoder. Warm it during speech, under the same
+            // engine mutex used by LocalTranscriptionCoordinator if a very short phrase ends first.
+            if (requiresLocalLoad) {
+                val result = prepareRecognizers(
+                    automatic = routeForSession is LocalAsrRoute.AutomaticCanary,
+                    loadLid = { if (lidEngine.isLoaded()) Result.success(Unit) else lidEngine.load().also { lidLoadAttempts.incrementAndGet() } },
+                    loadCanary = { if (engine.isLoaded()) Result.success(Unit) else engine.load().also { canaryLoadAttempts.incrementAndGet() } },
+                )
+                currentCoroutineContext().ensureActive()
+                if (result.isFailure && generation == sessionGeneration.get() && audio.isActive()) {
+                    failSession(generation, "Recognizer unavailable", R.string.ime_model_failed, R.string.ime_model_failed_hint, result.exceptionOrNull())
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
@@ -1519,17 +1502,9 @@ class SprichIME : InputMethodService() {
             }
             val speechDetected = if (!remoteOnly && speechPresence.ready) speechPresence.detect(samples, offset, length) else null
             val result = vad.process(samples, offset, length, durationMs, precomputedRms, speechDetected)
-            // Coalesced lane: set latest RMS, visual lane reads at frame rate (~60fps), throttled 50ms gate kept for safety
+            // Views sample a single volatile value. No queued updates when hidden or motion is off.
             lastRms = result.rms
             visualRms = result.rms
-            // Keep 50ms gate only as secondary throttle if lane is running, otherwise direct
-            if (!visualRunning && utteranceActive.get()) {
-                val nowElapsed = android.os.SystemClock.elapsedRealtime()
-                if (nowElapsed - lastVisualUpdateElapsed >= 50) {
-                    lastVisualUpdateElapsed = nowElapsed
-                    try { updateLiquidVisual(result.rms) } catch (_: Exception) {}
-                }
-            }
             if (result.state != lastVadState) {
                 if (android.util.Log.isLoggable("SprichIME", android.util.Log.DEBUG)) {
                     android.util.Log.d(
@@ -2959,7 +2934,7 @@ class SprichIME : InputMethodService() {
         if (text.isBlank()) return
         try {
             val app = application as? SprichApp ?: return
-            if (app.recoveryDrafts.save(text)) app.noteRecoveryChanged()
+            app.saveRecovery(text)
         } catch (_: Exception) {
         }
         try { updateEditingControls() } catch (_: Exception) {}
@@ -3012,13 +2987,9 @@ class SprichIME : InputMethodService() {
 
     private fun correctionEntryVisible(): Boolean {
         if (isPasswordField) return false
-        return try {
-            val ic = try { currentInputConnection } catch (_: Exception) { null } ?: return false
-            val before = try { ic.getTextBeforeCursor(64, 0)?.toString() } catch (_: Exception) { null } ?: return false
-            com.sprich.app.input.correction.CorrectionPlan.wordAtCursor(before, before.length) != null
-        } catch (_: Exception) {
-            false
-        }
+        // This is only an affordance. Opening and applying a correction still read fresh proof.
+        val before = editorAuthority?.before?.takeLast(64) ?: return false
+        return com.sprich.app.input.correction.CorrectionPlan.wordAtCursor(before, before.length) != null
     }
 
     /**
@@ -3318,16 +3289,18 @@ class SprichIME : InputMethodService() {
             return
         }
         if (gesturePreview == BarGestureRecognizer.Preview.NONE && preview != BarGestureRecognizer.Preview.NONE) {
+            messageBeforeGesture = staticMessageIds
             statusBeforeGesture = statusText?.text
             hintBeforeGesture = (statusText?.tag as? TextView)?.text
         }
         gesturePreview = preview
         if (preview == BarGestureRecognizer.Preview.NONE) {
             if (session.state.value is SessionState.Error) {
+                staticMessageIds = messageBeforeGesture
                 statusText?.text = statusBeforeGesture
                 (statusText?.tag as? TextView)?.text = hintBeforeGesture
             } else refreshSessionUi()
-            statusBeforeGesture = null; hintBeforeGesture = null
+            messageBeforeGesture = null; statusBeforeGesture = null; hintBeforeGesture = null
             return
         }
         val (title, hint) = when (preview) {
@@ -3340,8 +3313,15 @@ class SprichIME : InputMethodService() {
         }
         staticMessageIds = null
         val strings = uiResources()
-        statusText?.text = strings.getString(title)
-        (statusText?.tag as? TextView)?.text = strings.getString(hint)
+        statusText?.let { label ->
+            val titleText = strings.getString(title)
+            if (label.text != titleText) label.text = titleText
+            (label.tag as? TextView)?.let {
+                val hintText = strings.getString(hint)
+                if (it.text != hintText) it.text = hintText
+            }
+        }
+        indicator?.render(title, isApiPalette(), isDark())
     }
 
     private fun toggleWhisperMode(): Boolean {
@@ -3365,12 +3345,12 @@ class SprichIME : InputMethodService() {
         return true
     }
 
-    private fun openSprichSettings() {
+    private fun openSprichSettings(destination: String = com.sprich.app.ui.MainActivity.ACTION_OPEN_SETTINGS) {
         cancelBarGesture()
         stopDictation(StopReason.WINDOW_HIDDEN)
         requestHideSelf(0)
         val intent = android.content.Intent(this, com.sprich.app.ui.MainActivity::class.java).apply {
-            action = com.sprich.app.ui.MainActivity.ACTION_OPEN_SETTINGS
+            action = destination
             addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         startActivity(intent)
@@ -3407,7 +3387,7 @@ class SprichIME : InputMethodService() {
         val r = (ar + (br - ar) * f).toInt().coerceIn(0, 255)
         val g = (ag + (bg2 - ag) * f).toInt().coerceIn(0, 255)
         val bch = (ab + (bb - ab) * f).toInt().coerceIn(0, 255)
-        return (r shl 16) or (g shl 8) or bch
+        return Color.rgb(r, g, bch)
     }
 
     // Dual palette: LOCAL pleasure red vs API trustworthy blue — maximal Δ for deuteranopia, cloud semantic
@@ -3481,24 +3461,14 @@ class SprichIME : InputMethodService() {
             glowBg?.colors = colors
             val raw = ((rms - 0.0008f) / (0.05f - 0.0008f)).coerceIn(0f, 1f)
             val t = kotlin.math.sqrt(raw)
-            // Ensure aura tracks palette (rare mode switch mid-utterance → recolor aura)
-            auraView?.background?.let { bg ->
-                try {
-                    val auraColors = auraColorsFor(isApi)
-                    (bg as? GradientDrawable)?.colors = auraColors
-                } catch (_: Exception) {}
-            }
-            dotView?.animate()?.cancel()
             dotView?.scaleX = (0.3f + 1.7f * t).coerceIn(0.3f, 2.0f)
             dotView?.alpha = (0.8f + 0.2f * raw).coerceIn(0.8f, 1f)
             glowView?.let { g ->
-                g.animate()?.cancel()
                 val s = 1.6f + 1.8f * t
                 g.scaleX = s; g.scaleY = s
                 g.alpha = (0.10f + 0.55f * raw).coerceIn(0f, 0.65f)
             }
             auraView?.let { a ->
-                a.animate()?.cancel()
                 a.alpha = (0.08f + 0.30f * raw).coerceIn(0f, 0.38f)
                 val s = 1f + 0.06f * t
                 a.scaleX = s; a.scaleY = s
@@ -3524,15 +3494,13 @@ class SprichIME : InputMethodService() {
                     bar.animate().scaleX(0.9f).setDuration(340).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                 }
                 glowView?.let { g ->
-                    g.animate()?.cancel()
-                    g.scaleX = 3.0f; g.scaleY = 3.0f
+                        g.scaleX = 3.0f; g.scaleY = 3.0f
                     g.alpha = 0.7f
                     g.animate().alpha(0.12f).scaleX(1.6f).scaleY(1.6f).setDuration(420)
                         .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                 }
                 auraView?.let { a ->
-                    a.animate()?.cancel()
-                    a.alpha = 0.4f
+                        a.alpha = 0.4f
                     a.animate().alpha(0f).setDuration(500).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                 }
             } catch (_: Exception) {}
@@ -3582,11 +3550,10 @@ class SprichIME : InputMethodService() {
     }
 
     private fun localRouteReady(route: LocalAsrRoute): Boolean {
-        val manager = com.sprich.app.models.manager.ModelManager(this)
-        return when (route) {
-            is LocalAsrRoute.AutomaticCanary -> manager.isAutomaticReady()
-            is LocalAsrRoute.AccurateCanary -> manager.canaryStatus.value is com.sprich.app.models.manager.ModelStatus.Ready
-        }
+        // Onset runs on AudioRecord's reader. Native construction rechecks the verified
+        // receipt under lock. Never stat files or create a new manager on this thread.
+        return models.canaryStatus.value is ModelStatus.Ready &&
+            (route !is LocalAsrRoute.AutomaticCanary || models.lidStatus.value is ModelStatus.Ready)
     }
 
     private fun buildRefinementPlan(snap: com.sprich.app.storage.RuntimeConfigSnapshot? = runtimeConfig): RefinementPlan {

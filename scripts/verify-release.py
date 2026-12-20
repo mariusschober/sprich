@@ -49,7 +49,7 @@ require(re.search(r'android:usesCleartextTraffic[^\n]*0x0',manifest),'cleartext 
 require('android.permission.BIND_INPUT_METHOD' in manifest,'IME service binding permission missing')
 require('BenchmarkActivity' not in manifest and 'NativeRuntimeCheck' not in manifest,'debug component in release manifest')
 permissions=set(re.findall(r'android:name[^\n]*="(android.permission.[^"]+)"',manifest))
-allowed={'android.permission.RECORD_AUDIO','android.permission.INTERNET','android.permission.ACCESS_NETWORK_STATE','android.permission.VIBRATE','android.permission.BIND_INPUT_METHOD'}
+allowed={'android.permission.RECORD_AUDIO','android.permission.INTERNET','android.permission.VIBRATE','android.permission.BIND_INPUT_METHOD'}
 require(permissions<=allowed,'unexpected permission: '+str(permissions-allowed))
 print('PASS: release manifest, production assets and native contents')
 print('APK_SHA256='+hashlib.sha256(a.apk.read_bytes()).hexdigest())

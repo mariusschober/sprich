@@ -42,8 +42,19 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
 
     init {
         if (state.started.compareAndSet(false, true)) scope.launch {
-            refresh()
-            cleanupObsoleteFastConformer()
+            try {
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // A failed migration must not kill the application or leave setup permanently busy.
+                manifest.models.forEach { entry ->
+                    status(entry.id).compareAndSet(ModelStatus.Verifying, ModelStatus.NotDownloaded)
+                }
+            } finally {
+                state.initialRefresh.complete(Unit)
+            }
+            runCatching { cleanupObsoleteFastConformer() }
         }
     }
 
@@ -62,6 +73,9 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
             check(obsolete.deleteRecursively()) { "Could not remove obsolete model" }
         }
     }
+
+    /** Cold IME start shares the existing process-wide verification instead of racing it. */
+    internal suspend fun awaitInitialRefresh() = state.initialRefresh.await()
 
     fun getManifest() = manifest
     internal fun directory(id: String) = File(context.filesDir, when (id) { "accurate" -> "canary"; "lid" -> "whisper-tiny"; else -> id })
@@ -140,6 +154,9 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
         for (e in manifest.models) lock(e.id).withLock {
             val dest = directory(e.id)
             val old = File(dest.path + ".old")
+            if (dest.exists() || old.exists()) {
+                status(e.id).compareAndSet(ModelStatus.NotDownloaded, ModelStatus.Verifying)
+            }
             if (old.exists()) {
                 if (verifyDirectory(dest, e)) old.deleteRecursively()
                 else if (verifyDirectory(old, e)) {
@@ -201,6 +218,7 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
         private class State {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val started = AtomicBoolean(false)
+        val initialRefresh = CompletableDeferred<Unit>()
             val locks = ConcurrentHashMap<String, Mutex>()
             val statuses = ConcurrentHashMap<String, MutableStateFlow<ModelStatus>>()
             val verified = ConcurrentHashMap<String, VerifiedInstall>()

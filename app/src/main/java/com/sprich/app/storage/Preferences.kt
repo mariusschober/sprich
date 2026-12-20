@@ -26,6 +26,7 @@ class Preferences(context: Context) {
         val KEY_INSTANT_MODE = booleanPreferencesKey("instant_mode")
         val KEY_WHISPER_MODE = booleanPreferencesKey("whisper_mode")
         val KEY_LANGUAGE = stringPreferencesKey("language")
+        val KEY_LAST_ACCURATE_LANGUAGE = stringPreferencesKey("last_accurate_language")
         val KEY_ENGINE = stringPreferencesKey("engine")
         val KEY_HAPTICS = booleanPreferencesKey("haptics")
         val KEY_COMMANDS = booleanPreferencesKey("commands")
@@ -62,6 +63,8 @@ class Preferences(context: Context) {
         val KEY_REFINEMENT_VERIFICATION = stringPreferencesKey("writing_connection_verification")
         val KEY_REFINEMENT_CONTEXT = booleanPreferencesKey("writing_field_context")
         val KEY_API_LOCAL_FALLBACK = booleanPreferencesKey("api_local_fallback")
+        // One-time cleanup of legacy plaintext provider keys; safe to read on every start.
+        val KEY_LEGACY_CREDENTIALS_CLEANED = booleanPreferencesKey("legacy_credentials_cleaned")
         // Debug harness (opt-in only, default false, never logs transcript by default)
         val KEY_DEBUG_WAV_CAPTURE = booleanPreferencesKey("debug_wav_capture")
         val KEY_DEBUG_TRANSCRIPT_TRACE = booleanPreferencesKey("debug_transcript_trace")
@@ -332,6 +335,10 @@ class Preferences(context: Context) {
     suspend fun setDebugTranscriptTrace(v: Boolean){ context.ds.edit{it[KEY_DEBUG_TRANSCRIPT_TRACE]=v} }
 
     suspend fun clearLegacyApiKeys(){ context.ds.edit{ it.remove(KEY_STT_API_KEY); it.remove(KEY_AI_API_KEY) } }
+    suspend fun legacyCredentialCleanupDone(): Boolean =
+        context.ds.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+            .map { it[KEY_LEGACY_CREDENTIALS_CLEANED] ?: false }.first()
+    suspend fun markLegacyCredentialCleanupDone() { context.ds.edit { it[KEY_LEGACY_CREDENTIALS_CLEANED] = true } }
     /**
      * Persist the first-run default before onboarding is drawn. Re-entering the app never
      * overwrites an opt-out, and legacy completed installations remain on their old default.
@@ -355,7 +362,15 @@ class Preferences(context: Context) {
     suspend fun setInstantMode(v: Boolean){ context.ds.edit{it[KEY_INSTANT_MODE]=v} }
     suspend fun setWhisperMode(v: Boolean) { context.ds.edit { it[KEY_WHISPER_MODE] = v } }
     suspend fun setLanguage(v: Language){ context.ds.edit{it[KEY_LANGUAGE]=v.code} }
-    suspend fun setSpeechLanguage(v: SpeechLanguage){ context.ds.edit{it[KEY_LANGUAGE]= v.toBcp47()} }
+    suspend fun setSpeechLanguage(v: SpeechLanguage){
+        context.ds.edit {
+            it[KEY_LANGUAGE] = v.toBcp47()
+            if (v is SpeechLanguage.Fixed) it[KEY_LAST_ACCURATE_LANGUAGE] = v.tag
+        }
+    }
+    suspend fun lastAccurateLanguageTag(): String? =
+        context.ds.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+            .map { it[KEY_LAST_ACCURATE_LANGUAGE] }.first()
     /** Explicit first-run suggestion from Locale.getDefault() — only called once during onboarding. */
     suspend fun suggestLanguageFromLocale(localeTag: String){
         val current = try { context.ds.data.map { it[KEY_LANGUAGE] }.first() } catch (_: Exception) { null }

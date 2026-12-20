@@ -26,8 +26,12 @@ open class ApiSecretStore(private val context: Context, private val crypto: Secr
         check(it.isDirectory || it.mkdirs()) { "Secure storage unavailable" }
     }
     private fun file(id: String): AtomicFile {
-        require(Regex("[A-Za-z0-9._-]{1,120}").matches(id) && id != "." && id != "..")
+        require(secretIdPattern.matches(id) && id != "." && id != "..")
         return AtomicFile(File(directory(), "$id.enc"))
+    }
+    private fun unreadableMarker(id: String): File = File(directory(), "$id.unreadable")
+    private fun clearUnreadableMarker(id: String) {
+        runCatching { unreadableMarker(id).delete() }
     }
 
     /** Low-level storage API. Production callers use provider-bound references below, on IO. */
@@ -41,16 +45,33 @@ open class ApiSecretStore(private val context: Context, private val crypto: Secr
             val output = destination.startWrite()
             try { output.write(encrypted); destination.finishWrite(output) }
             catch (e: Exception) { destination.failWrite(output); throw e }
+            clearUnreadableMarker(id)
             SecretStoreResult.Success
         } catch (_: Exception) { SecretStoreResult.Failure("Secure storage unavailable. Try again.") }
     }
 
-    open fun loadSecret(id: String): String? = synchronized(lock) {
+    open fun loadSecret(id: String): String? = when (val result = readSecret(id)) {
+        is SecretRead.Ok -> result.value
+        else -> null
+    }
+
+    private sealed interface SecretRead {
+        data class Ok(val value: String) : SecretRead
+        data object Missing : SecretRead
+        data object Unavailable : SecretRead
+        data object Invalidated : SecretRead
+    }
+
+    private fun readSecret(id: String): SecretRead = synchronized(lock) {
         try {
             val source = file(id)
             val backup = File(source.baseFile.path + ".bak")
-            if (!source.baseFile.exists() && !backup.exists()) return@synchronized null
-            if (source.baseFile.length() > 32_768 || backup.length() > 32_768) { source.delete(); return@synchronized null }
+            if (!source.baseFile.exists() && !backup.exists()) return@synchronized SecretRead.Missing
+            if (source.baseFile.length() > 32_768 || backup.length() > 32_768) {
+                source.delete()
+                clearUnreadableMarker(id)
+                return@synchronized SecretRead.Missing
+            }
             source.openRead().use { input ->
                 val bytes = ByteArray(32_769)
                 var size = 0
@@ -59,19 +80,103 @@ open class ApiSecretStore(private val context: Context, private val crypto: Secr
                     if (count < 0) break
                     size += count
                 }
-                if (size > 32_768) { source.delete(); return@synchronized null }
-                String(crypto.decrypt(bytes.copyOf(size)), Charsets.UTF_8)
+                if (size > 32_768) {
+                    source.delete()
+                    clearUnreadableMarker(id)
+                    return@synchronized SecretRead.Missing
+                }
+                val value = String(crypto.decrypt(bytes.copyOf(size)), Charsets.UTF_8)
+                clearUnreadableMarker(id)
+                SecretRead.Ok(value)
             }
-        } catch (_: Exception) { runCatching { file(id).delete() }; null }
+        } catch (e: Exception) {
+            // A corrupt file or permanently invalidated Keystore key cannot recover. A generic
+            // Keystore/IO failure may be transient, so keep the ciphertext for a later retry.
+            if (isPermanentInvalidation(e)) {
+                runCatching { file(id).delete() }
+                clearUnreadableMarker(id)
+                SecretRead.Invalidated
+            } else {
+                SecretRead.Unavailable
+            }
+        }
     }
-    fun removeSecret(id: String) = synchronized(lock) { file(id).delete() }
+
+    private fun isPermanentInvalidation(error: Throwable): Boolean {
+        val seen = mutableSetOf<Throwable>()
+        var current: Throwable? = error
+        while (current != null && seen.add(current)) {
+            if (current is android.security.keystore.KeyPermanentlyInvalidatedException ||
+                current is CorruptSecretFormatException
+            ) return true
+            current = current.cause
+        }
+        return false
+    }
+
+    fun removeSecret(id: String) = synchronized(lock) {
+        file(id).delete()
+        clearUnreadableMarker(id)
+    }
     fun clearAll() = synchronized(lock) {
         val dir = directory()
         check(dir.deleteRecursively()) { "Could not clear keys" }
         (crypto as? AndroidKeystoreCryptoBackend)?.deleteKey()
     }
+    enum class SecretHealth { MISSING, AVAILABLE, UNAVAILABLE }
+    fun secretHealth(id: String): SecretHealth = when (readSecret(id)) {
+        is SecretRead.Ok -> SecretHealth.AVAILABLE
+        SecretRead.Missing, SecretRead.Invalidated -> SecretHealth.MISSING
+        SecretRead.Unavailable -> SecretHealth.UNAVAILABLE
+    }
     fun hasSecret(id: String): Boolean = !loadSecret(id).isNullOrBlank()
-    fun hasDecryptableSecret(id: String) = hasSecret(id)
+    fun hasDecryptableSecret(id: String) = secretHealth(id) == SecretHealth.AVAILABLE
+
+    /**
+     * Best-effort removal of abandoned bound secrets that can no longer be decrypted.
+     * A transient read failure only records a marker and keeps the ciphertext; a later failed
+     * prune removes it. Permanent invalidation removes it immediately. Decryptable files are
+     * retained because an in-flight utterance plan may still use them, and non-bound legacy ids
+     * are never touched.
+     */
+    fun pruneUnreferenced(referenced: Set<String>) = synchronized(lock) {
+        val dir = directory()
+        val candidates = dir.listFiles().orEmpty().asSequence()
+            .filter { it.isFile }
+            .mapNotNull { candidate ->
+                when {
+                    candidate.name.endsWith(".enc.bak") -> candidate.name.removeSuffix(".enc.bak")
+                    candidate.name.endsWith(".enc") -> candidate.name.removeSuffix(".enc")
+                    else -> null
+                }
+            }
+            .filter { it.startsWith("bound_") && it !in referenced && secretIdPattern.matches(it) }
+            .distinct()
+            .toList()
+        candidates.forEach { id ->
+            when (readSecret(id)) {
+                is SecretRead.Ok -> clearUnreadableMarker(id)
+                SecretRead.Missing -> clearUnreadableMarker(id)
+                SecretRead.Invalidated -> deleteUnreadableFiles(dir, id)
+                SecretRead.Unavailable -> {
+                    val marker = unreadableMarker(id)
+                    if (marker.exists()) {
+                        deleteUnreadableFiles(dir, id)
+                    } else {
+                        // First failure: remember it without ever storing key material.
+                        runCatching { marker.writeText(System.currentTimeMillis().toString()) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun deleteUnreadableFiles(dir: File, id: String) {
+        runCatching { file(id).delete() }
+        // AtomicFile keeps its backup sibling if an earlier write was interrupted.
+        runCatching { File(dir, "$id.enc.bak").delete() }
+        clearUnreadableMarker(id)
+    }
 
     suspend fun saveBoundSecret(provider: String, endpoint: String, key: String): String? {
         val normalized = normalizeEndpoint(endpoint) ?: return null
@@ -97,6 +202,7 @@ open class ApiSecretStore(private val context: Context, private val crypto: Secr
     }
     companion object {
         private val lock = Any()
+        private val secretIdPattern = Regex("[A-Za-z0-9._-]{1,120}")
         private fun normalizeEndpoint(endpoint: String): String? {
             val url = endpoint.toHttpUrlOrNull() ?: return null
             if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() || url.fragment != null || url.query != null) return null

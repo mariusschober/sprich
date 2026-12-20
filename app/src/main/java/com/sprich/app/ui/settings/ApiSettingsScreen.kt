@@ -13,6 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -37,6 +39,7 @@ import com.sprich.app.speech.remote.RemoteTranscriptUpdate
 import com.sprich.app.storage.ApiSecretStore
 import com.sprich.app.storage.Preferences
 import com.sprich.app.ui.setup.MicrophoneAccess
+import com.sprich.app.ui.readableWidth
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -50,20 +53,21 @@ import kotlinx.coroutines.flow.first
     val scope = rememberCoroutineScope()
     val config by prefs.runtimeConfigSnapshot.collectAsState(initial = null)
     val saved = config?.apiChoice(use)
-    var providerId by remember { mutableStateOf("meta-muse-voice-transcribe") }
-    var endpoint by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
+    var providerId by rememberSaveable { mutableStateOf("meta-muse-voice-transcribe") }
+    var endpoint by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf("") }
     var key by remember { mutableStateOf("") } // Never saveable, logged, placed in an Intent, or restored from disk.
     var keyFocused by remember { mutableStateOf(false) }
-    var voiceOptions by remember { mutableStateOf(VoiceApiOptions(streaming = true)) }
+    var voiceOptions by rememberSaveable(stateSaver = VoiceApiOptionsSaver) { mutableStateOf(VoiceApiOptions(streaming = true)) }
     var liveProgress by remember { mutableStateOf<RemoteTranscriptUpdate?>(null) }
-    var advanced by remember { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
     var result by remember { mutableStateOf<ApiCheckResult?>(null) }
     var message by remember { mutableStateOf<Int?>(null) }
     var providerDetail by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var initialLoadDone by rememberSaveable { mutableStateOf(false) }
     var micAllowed by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) }
     val preset = ApiCatalog.preset(providerId)
     val custom = providerId == "custom" || providerId == "openai-compatible"
@@ -76,12 +80,18 @@ import kotlinx.coroutines.flow.first
     val savedRef = listOfNotNull(saved, other).firstOrNull {
         it.providerId == providerId && it.endpoint == effectiveEndpoint && it.credentialRef.startsWith("bound_")
     }?.credentialRef.orEmpty()
+    val keyHealth by key(savedRef) { produceState<ApiSecretStore.SecretHealth?>(initialValue = null) {
+        value = if (savedRef.isBlank()) null else withContext(Dispatchers.IO) { secrets.secretHealth(savedRef) }
+    } }
+    val keyUnavailable = savedRef.isNotEmpty() && keyHealth != null && keyHealth != ApiSecretStore.SecretHealth.AVAILABLE
     val matchesSaved = saved?.let { it.providerId == providerId && it.endpoint == effectiveEndpoint && it.model == effectiveModel && key.isEmpty() &&
         (!metaVoice || it.voiceOptions == effectiveOptions) } == true
-    val verified = matchesSaved && saved?.verified == true
+    val verified = savedKeyVerified(matchesSaved, saved?.verified == true, keyHealth)
     val enabled = matchesSaved && (if (use == ApiUse.VOICE) config?.transcriptionMode == TranscriptionMode.API_PRIMARY else config?.refinementMode != null && config?.refinementMode != RefinementMode.OFF)
 
     LaunchedEffect(initialProviderId) {
+        // On rotation/process recreation the saved draft wins; do not overwrite it from prefs.
+        if (initialLoadDone) return@LaunchedEffect
         val choice = prefs.runtimeConfigSnapshot.first().apiChoice(use)
         if (choice.credentialRef.startsWith("bound_") && (initialProviderId == null || initialProviderId == choice.providerId)) {
             providerId = choice.providerId; endpoint = choice.endpoint; model = choice.model
@@ -90,6 +100,7 @@ import kotlinx.coroutines.flow.first
         } else if (initialProviderId != null && ApiCatalog.presets.any { it.id == initialProviderId }) {
             providerId = initialProviderId
         }
+        initialLoadDone = true
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -100,7 +111,14 @@ import kotlinx.coroutines.flow.first
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); job?.cancel(); key = "" }
     }
-    val protectWindow = keyFocused || key.isNotEmpty()
+    val protectWindow = shouldProtectApiWindow(
+        keyFocused = keyFocused,
+        keyEntered = key.isNotEmpty(),
+        busy = busy,
+        recording = recording,
+        hasLivePreview = liveProgress?.preview?.isNotBlank() == true,
+        hasResult = result != null,
+    )
     DisposableEffect(protectWindow) {
         val window = (context as? Activity)?.window
         val alreadySecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
@@ -124,9 +142,13 @@ import kotlinx.coroutines.flow.first
             busy = true; result = null; message = null; providerDetail = null; liveProgress = null
             var createdRef: String? = null
             var replacedRef: String? = null
+            var committed = false
             try {
                 val epoch = ApiHttp.currentEpoch
                 val previousChoice = prefs.apiChoiceForCheck(use)
+                // Capture before the commit: DataStore can finish the write and then surface a
+                // cancellation, so an assignment after commitApiCheck returns would leak the old file.
+                replacedRef = previousChoice.credentialRef
                 val previous = prefs.runtimeConfigSnapshot.first()
                 // A stale screen must not reattach an unreferenced key while its removal is finishing.
                 val currentReuse = reuse.takeIf { it in setOf(previous.sttCredentialRef, previous.refinementCredentialRef) }.orEmpty()
@@ -148,7 +170,7 @@ import kotlinx.coroutines.flow.first
                 } else ApiConnectionCheck.check(choice, secret)
                 currentCoroutineContext().ensureActive()
                 if (prefs.commitApiCheck(choice, previousChoice, epoch)) {
-                    replacedRef = previousChoice.credentialRef
+                    committed = true
                     key = ""
                     result = checked
                 }
@@ -173,9 +195,13 @@ import kotlinx.coroutines.flow.first
                 // Keep a failed candidate's masked input for retry, and only remove keys no longer in use.
                 withContext(NonCancellable + Dispatchers.IO) {
                     val latest = prefs.runtimeConfigSnapshot.first()
+                    val latestRefs = setOf(latest.sttCredentialRef, latest.refinementCredentialRef)
                     listOfNotNull(createdRef, replacedRef).filter { it.startsWith("bound_") }.distinct().forEach { ref ->
-                        if (ref !in setOf(latest.sttCredentialRef, latest.refinementCredentialRef)) secrets.removeSecret(ref)
+                        if (ref !in latestRefs) secrets.removeSecret(ref)
                     }
+                    // A previous crash or cancellation can leave an unreferenced undecryptable ref
+                    // that this attempt never saw. Only sweep after a confirmed re-entry commit.
+                    if (committed && enteredKey.isNotEmpty()) secrets.pruneUnreferenced(latestRefs)
                 }
             }
         }
@@ -194,7 +220,8 @@ import kotlinx.coroutines.flow.first
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) }
         })
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.fillMaxSize().padding(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.readableWidth().fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(stringResource(if (use == ApiUse.WRITING) R.string.cleanup_intro else R.string.api_voice_intro), style = MaterialTheme.typography.bodyLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ApiCatalog.presets.forEach { p -> FilterChip(selected = providerId == p.id, enabled = !busy, onClick = {
@@ -221,6 +248,7 @@ import kotlinx.coroutines.flow.first
                 visualTransformation = PasswordVisualTransformation(), singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth().onFocusChanged { keyFocused = it.isFocused })
+            if (keyUnavailable) Text(stringResource(R.string.api_key_missing), color = MaterialTheme.colorScheme.error)
             if (savedRef.isNotEmpty() && other?.credentialRef == savedRef) Text(stringResource(R.string.api_shared_key, providerName), style = MaterialTheme.typography.bodySmall)
             if (preset.keyUrl.isNotEmpty()) TextButton(onClick = { uri.openUri(preset.keyUrl) }) { Text(stringResource(R.string.api_get_key, providerName)) }
             Text(stringResource(if (use == ApiUse.WRITING) R.string.api_text_disclosure else R.string.api_audio_disclosure, providerName), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -302,5 +330,38 @@ import kotlinx.coroutines.flow.first
                 TextButton(onClick = { providerId = "custom"; key = ""; result = null; message = null }, enabled = !busy) { Text(stringResource(R.string.api_custom)) }
             }
         }
+        }
     }
 }
+
+internal val VoiceApiOptionsSaver = listSaver<VoiceApiOptions, Any>(
+    save = { listOf(it.streaming, it.detectTurns, it.speakerLabels, it.languageHints.sorted().joinToString(",")) },
+    restore = {
+        VoiceApiOptions(
+            streaming = it[0] as Boolean,
+            detectTurns = it[1] as Boolean,
+            speakerLabels = it[2] as Boolean,
+            languageHints = (it[3] as String).split(',').filter(String::isNotBlank).toSet(),
+        )
+    },
+)
+
+/**
+ * “Verified” is persisted proof plus current decryptability. A Keystore invalidation must
+ * hide the enable action and ask for the key again rather than enabling a broken choice.
+ */
+internal fun savedKeyVerified(
+    matchesSaved: Boolean,
+    persistedVerified: Boolean,
+    health: ApiSecretStore.SecretHealth?,
+): Boolean = matchesSaved && persistedVerified && health == ApiSecretStore.SecretHealth.AVAILABLE
+
+/** Keep screenshots blocked while a key, live check audio preview, or its transcript is visible. */
+internal fun shouldProtectApiWindow(
+    keyFocused: Boolean,
+    keyEntered: Boolean,
+    busy: Boolean,
+    recording: Boolean,
+    hasLivePreview: Boolean,
+    hasResult: Boolean,
+): Boolean = keyFocused || keyEntered || busy || recording || hasLivePreview || hasResult

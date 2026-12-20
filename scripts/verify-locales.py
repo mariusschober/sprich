@@ -22,7 +22,7 @@ def strings_for(locale: str) -> dict[str, str]:
     folder = "values" if locale == "en" else f"values-{locale}"
     path = RES / folder / "strings.xml"
     require(path.is_file(), f"missing {locale} string resources")
-    entries = ET.parse(path).getroot().findall("string")
+    entries = [entry for xml in path.parent.glob("*.xml") for entry in ET.parse(xml).getroot().findall("string")]
     names = [entry.get("name") for entry in entries]
     require(None not in names and len(names) == len(set(names)), f"duplicate or unnamed {locale} string")
     return {entry.get("name"): "".join(entry.itertext()) for entry in entries}

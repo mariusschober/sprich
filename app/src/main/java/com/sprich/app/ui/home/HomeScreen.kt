@@ -1,7 +1,6 @@
 package com.sprich.app.ui.home
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,125 +9,232 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sprich.app.BuildConfig
 import com.sprich.app.R
-import com.sprich.app.models.manager.ModelManager
-import com.sprich.app.models.manager.ModelStatus
+import com.sprich.app.SprichApp
 import com.sprich.app.speech.TranscriptionMode
 import com.sprich.app.speech.api.SpeechLanguage
 import com.sprich.app.speech.refinement.RefinementMode
-import com.sprich.app.storage.Preferences
 import com.sprich.app.storage.ApiSecretStore
-import com.sprich.app.api.ApiUse
-import com.sprich.app.api.apiChoice
+import com.sprich.app.storage.Preferences
 import com.sprich.app.ui.setup.*
 import com.sprich.app.ui.theme.VoiceMark
 
-@Composable fun HomeScreen(onSettings: () -> Unit, onBenchmarkTap: () -> Unit) {
+@Composable fun HomeScreen(onSettings: () -> Unit, onBenchmarkTap: () -> Unit, onVoiceApi: () -> Unit = onSettings) {
     val context = LocalContext.current
-    val prefs = remember { Preferences(context) }
-    val manager = remember { ModelManager(context) }
-    val config by prefs.runtimeConfigSnapshot.collectAsState(initial = null)
-    val lid by manager.lidStatus.collectAsState()
-    val accurate by manager.canaryStatus.collectAsState()
-    val automatic = config?.speechLanguage !is SpeechLanguage.Fixed
+    val app = context.applicationContext as SprichApp
+    val prefs = remember(app) { Preferences(app) }
+    val config by prefs.runtimeConfigSnapshot.collectAsStateWithLifecycle(initialValue = null)
+    val language = config?.speechLanguage
     val api = config?.transcriptionMode == TranscriptionMode.API_PRIMARY
-    val voiceChoice = config?.apiChoice(ApiUse.VOICE)
-    val keyAvailable by produceState<Boolean?>(initialValue = null, api, voiceChoice) {
-        value = if (!api) true else voiceChoice?.let { !ApiSecretStore(context).loadBoundSecret(it.credentialRef, it.providerId, it.endpoint).isNullOrBlank() } == true
-    }
+    val files = if (config != null && !api) rememberSpeechFiles(language !is SpeechLanguage.Fixed) else null
+    val keyAvailable = if (api) {
+        val provider = config!!.sttProviderId
+        val endpoint = config!!.sttBaseUrl
+        val ref = config!!.sttCredentialRef
+        // Reset availability synchronously when the credential changes. Bound loads run on IO.
+        key(provider, endpoint, ref) {
+            produceState<Boolean?>(initialValue = null) {
+                value = !ApiSecretStore(app).loadBoundSecret(ref, provider, endpoint).isNullOrBlank()
+            }.value
+        }
+    } else null
+    val keyboard = rememberKeyboardMonitor()
+    val step = nextHomeStep(config != null, keyboard.state, files?.ready == true, api, keyAvailable)
     val cleanup = config?.refinementMode?.let { it != RefinementMode.OFF } == true
-    val modelsReady = if (automatic) lid is ModelStatus.Ready && accurate is ModelStatus.Ready else accurate is ModelStatus.Ready
-    val keyboard = rememberKeyboardState()
-    // Plan §9.2: never expose the practice field as ready while another keyboard remains selected.
-    val ready = config != null && keyboard.enabled && keyboard.selected && keyboard.microphone && (if (api) keyAvailable == true else modelsReady)
-    // Dictation is deliberately ephemeral, including across process recreation.
-    // TextFieldValue (not String) so recovery insert lands at the live cursor.
-    var trial by remember { mutableStateOf(TextFieldValue("")) }
     val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            VoiceMark(Modifier.size(36.dp))
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).padding(start = 4.dp))
-            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings)) }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            VoiceMark(Modifier.size(136.dp))
-            Text(stringResource(R.string.onboard_title), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.home_invitation), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
-        }
-        Surface(shape = RoundedCornerShape(50), color = colors.surfaceContainer, border = BorderStroke(1.dp, colors.outlineVariant)) {
-            Text(stringResource(when { api && cleanup -> R.string.path_api_cleanup; api -> R.string.path_api; cleanup -> R.string.path_local_cleanup; else -> R.string.path_local }),
-                style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        }
-        // U03 recovery: recognized-but-never-inserted text, kept ≤120 s in memory.
-        // Review + discard here; insert into the newly selected valid field here,
-        // or re-insert at the field via the IME retry button. No clipboard involved.
-        val app = context.applicationContext as? com.sprich.app.SprichApp
-        val recoveryRev by remember(app) { app?.recoveryRevision ?: kotlinx.coroutines.flow.MutableStateFlow(0L) }.collectAsState()
-        val recoveryDraft = remember(recoveryRev) { app?.recoveryDrafts?.peek() }
-        if (recoveryDraft != null) {
-            Surface(shape = RoundedCornerShape(28.dp), color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 2.dp) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.recovery_title), style = MaterialTheme.typography.titleSmall)
-                    Text(recoveryDraft.take(140), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Text(stringResource(R.string.recovery_hint), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            val live = app?.recoveryDrafts?.peek()
-                            if (recoveryInsertTargetValid(live, false) && live != null) {
-                                trial = insertRecoveryDraft(trial, live)
-                                app?.recoveryDrafts?.consume()
-                                app?.noteRecoveryChanged()
-                            }
-                        }) { Text(stringResource(R.string.recovery_insert)) }
-                        TextButton(onClick = { app?.recoveryDrafts?.discard(); app?.noteRecoveryChanged() }) { Text(stringResource(R.string.recovery_discard)) }
+    // Practice text stays in memory and keeps its cursor position during recovery insertion.
+    var trial by remember { mutableStateOf(TextFieldValue("")) }
+    val recoveryRev by app.recoveryRevision.collectAsStateWithLifecycle()
+    val recoveryDraft = remember(recoveryRev) { app.recoveryDrafts.peek() }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 480.dp).fillMaxHeight().fillMaxWidth()
+                .imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                VoiceMark(Modifier.size(36.dp))
+                Text(
+                    stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                )
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings))
+                }
+            }
+
+            val title = when (step) {
+                HomeStep.Loading -> R.string.setup_loading
+                HomeStep.Microphone -> R.string.microphone_title
+                HomeStep.Files -> R.string.setup_offline
+                HomeStep.ApiKey -> R.string.api_check_key
+                HomeStep.EnableKeyboard -> R.string.enable_keyboard
+                HomeStep.SelectKeyboard -> R.string.choose_keyboard
+                HomeStep.Ready -> R.string.home_ready
+            }
+            val description = when (step) {
+                HomeStep.Microphone -> R.string.microphone_description
+                HomeStep.Files -> if (files?.automatic == true) R.string.offline_files_description else null
+                HomeStep.EnableKeyboard -> R.string.keyboard_description
+                HomeStep.SelectKeyboard -> R.string.select_keyboard_description
+                else -> null
+            }
+            FlowHeading(stringResource(title), description?.let { stringResource(it) })
+
+            when (step) {
+                HomeStep.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                HomeStep.Microphone -> MicrophoneAccess(keyboard::refresh)
+                HomeStep.Files -> checkNotNull(files).let { ModelSetup(it, showDescription = !it.automatic) }
+                HomeStep.ApiKey -> Button(onClick = onVoiceApi, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.open_voice_settings))
+                }
+                HomeStep.EnableKeyboard -> {
+                    Text(stringResource(R.string.keyboard_warning), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    Button(onClick = { openKeyboardSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.open_keyboard_settings))
                     }
                 }
-            }
-        }
-        if (ready) {
-            Surface(shape = RoundedCornerShape(28.dp), color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant), shadowElevation = 2.dp) {
-                Column(Modifier.background(Brush.linearGradient(listOf(Color(0x0FFF7A67), Color.Transparent))).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.try_dictation), style = MaterialTheme.typography.titleSmall)
-                    TextField(
-                        value = trial, onValueChange = { trial = it },
-                        placeholder = { Text(stringResource(R.string.dictation_placeholder)) },
-                        minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth(),
-                        colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                    )
-                    Text(
-                        stringResource(if (config?.instantMode == true) R.string.dictation_help_instant else R.string.dictation_help_manual),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
+                HomeStep.SelectKeyboard -> Button(onClick = { showKeyboardPicker(context) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.switch_keyboard))
+                }
+                HomeStep.Ready -> {
+                    val path = when {
+                        api && cleanup -> R.string.path_api_cleanup
+                        api -> R.string.path_api
+                        cleanup -> R.string.path_local_cleanup
+                        else -> R.string.path_local
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(path), style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        if (!api && language is SpeechLanguage.Auto) {
+                            Text(stringResource(R.string.automatic_languages), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        } else if (language is SpeechLanguage.Fixed) {
+                            val label = when (language.tag) {
+                                "de" -> stringResource(R.string.ime_subtype_de)
+                                "en" -> stringResource(R.string.ime_subtype_en)
+                                "es" -> stringResource(R.string.ime_subtype_es)
+                                "fr" -> stringResource(R.string.ime_subtype_fr)
+                                else -> language.tag
+                            }
+                            Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        }
+                    }
+                    PracticeCard(trial, onChange = { trial = it }, instant = config?.instantMode == true)
                 }
             }
+
+            recoveryDraft?.let { draft ->
+                RecoveryCard(
+                    draft,
+                    canInsert = step == HomeStep.Ready,
+                    onInsert = {
+                        // This callback exists only alongside the enabled non-password practice field.
+                        if (step == HomeStep.Ready) {
+                            app.recoveryDrafts.consume()?.let { trial = insertRecoveryDraft(trial, it) }
+                            app.noteRecoveryChanged()
+                        }
+                    },
+                    onDiscard = {
+                        app.recoveryDrafts.discard()
+                        app.noteRecoveryChanged()
+                    },
+                )
+            }
+            if (step == HomeStep.Ready) {
+                var showGestures by rememberSaveable { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { showGestures = !showGestures }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(if (showGestures) R.string.hide_gesture_help else R.string.bar_gestures))
+                    }
+                    TextButton(onClick = { showKeyboardPicker(context) }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.switch_keyboard))
+                    }
+                }
+                if (showGestures) Text(stringResource(R.string.gesture_help), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (BuildConfig.ENABLE_BENCHMARK) TextButton(onClick = onBenchmarkTap) { Text(stringResource(R.string.debug_tools)) }
         }
-        when {
-            config == null -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            !keyboard.microphone -> MicrophoneAccess()
-            !keyboard.enabled -> Button(onClick = { openKeyboardSettings(context) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.enable_keyboard)) }
-            api && keyAvailable == false -> Button(onClick = onSettings, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.api_check_key)) }
-            !api && !modelsReady -> ModelSetup(automatic)
-            !keyboard.selected -> Button(onClick = { showKeyboardPicker(context) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.choose_keyboard)) }
+    }
+}
+
+@Composable private fun PracticeCard(value: TextFieldValue, onChange: (TextFieldValue) -> Unit, instant: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surfaceContainerHigh,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                stringResource(R.string.try_dictation),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                stringResource(if (instant) R.string.dictation_help_instant else R.string.dictation_help_manual),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = onChange,
+                label = { Text(stringResource(R.string.practice_field)) },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 6,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.surfaceContainerLowest,
+                    unfocusedContainerColor = colors.surfaceContainerLowest,
+                ),
+            )
         }
-        Text(stringResource(R.string.automatic_languages), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-        if (ready) TextButton(onClick = { showKeyboardPicker(context) }) { Text(stringResource(R.string.switch_keyboard)) }
-        if (BuildConfig.ENABLE_BENCHMARK) TextButton(onClick = onBenchmarkTap) { Text(stringResource(R.string.debug_tools)) }
+    }
+}
+
+@Composable private fun RecoveryCard(draft: String, canInsert: Boolean, onInsert: () -> Unit, onDiscard: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                stringResource(R.string.recovery_title),
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                 },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(draft, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (!canInsert) Text(
+                stringResource(R.string.recovery_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            if (canInsert) Button(onClick = onInsert, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.recovery_insert)) }
+            TextButton(onClick = onDiscard) { Text(stringResource(R.string.recovery_discard)) }
+        }
     }
 }

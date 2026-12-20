@@ -1,0 +1,12 @@
+<resources>
+    <string name="select_keyboard_description">Choose Sprich in the Android keyboard picker to dictate in other apps.</string>
+    <string name="offline_files_description">Download the speech files once to dictate offline in English, German, Spanish and French.</string>
+    <string name="setup_save_failed">Couldn’t save setup progress. Please try again.</string>
+    <string name="setup_loading">Checking setup…</string>
+    <string name="open_voice_settings">Open voice settings</string>
+    <string name="practice_field">Practice text</string>
+    <string name="sprich_phone_language">Phone language</string>
+    <string name="sprich_phone_language_description">Open the Android language settings for this device.</string>
+    <string name="clear_data_in_progress">Clearing…</string>
+    <string name="checking_speech_files">Checking speech files…</string>
+</resources>

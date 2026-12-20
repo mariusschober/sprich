@@ -1,0 +1,12 @@
+<resources>
+    <string name="select_keyboard_description">Wähle Sprich in der Android-Tastaturauswahl, um in anderen Apps zu diktieren.</string>
+    <string name="offline_files_description">Lade die Sprachdateien einmal herunter, um auf Deutsch, Englisch, Spanisch und Französisch offline zu diktieren.</string>
+    <string name="setup_save_failed">Der Einrichtungsfortschritt konnte nicht gespeichert werden. Versuche es erneut.</string>
+    <string name="setup_loading">Einrichtung wird geprüft …</string>
+    <string name="open_voice_settings">Spracheingabe-Einstellungen öffnen</string>
+    <string name="practice_field">Übungstext</string>
+    <string name="sprich_phone_language">Gerätesprache</string>
+    <string name="sprich_phone_language_description">Öffne die Android-Spracheinstellungen für dieses Gerät.</string>
+    <string name="clear_data_in_progress">Daten werden gelöscht …</string>
+    <string name="checking_speech_files">Sprachdateien werden geprüft …</string>
+</resources>

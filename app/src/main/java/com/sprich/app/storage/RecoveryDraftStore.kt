@@ -41,7 +41,7 @@ class RecoveryDraftStore(
     /** Live draft or null when absent/expired (expiry clears). Does not consume. */
     fun peek(nowMs: Long = clockMs()): String? = synchronized(lock) {
         val current = text ?: return null
-        if (nowMs - savedAtMs > ttlMs) {
+        if (nowMs - savedAtMs >= ttlMs) {
             text = null
             return null
         }
@@ -57,7 +57,7 @@ class RecoveryDraftStore(
      */
     fun consume(nowMs: Long = clockMs()): String? = synchronized(lock) {
         val current = text ?: return null
-        if (nowMs - savedAtMs > ttlMs) {
+        if (nowMs - savedAtMs >= ttlMs) {
             text = null
             return null
         }
