@@ -43,14 +43,7 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     init {
         if (state.started.compareAndSet(false, true)) scope.launch {
             try {
-                refresh()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                // A failed migration must not kill the application or leave setup permanently busy.
-                manifest.models.forEach { entry ->
-                    status(entry.id).compareAndSet(ModelStatus.Verifying, ModelStatus.NotDownloaded)
-                }
+                refresh { state.initialRefresh.complete(Unit) }
             } finally {
                 state.initialRefresh.complete(Unit)
             }
@@ -145,29 +138,66 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
     internal suspend fun verifyInstalledLocked(id: String): Boolean {
         if (ready(id)) return true
         val ok = verifyDirectory(directory(id), entry(id))
-        if (ok) installed(id) else { state.verified.remove(id); status(id).value = ModelStatus.NotDownloaded }
+        if (ok) installed(id) else invalidateInstall(id)
         return ok
     }
 
     /** Recover either side of an interrupted atomic replacement; unverified legacy files are never ready. */
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        for (e in manifest.models) lock(e.id).withLock {
-            val dest = directory(e.id)
-            val old = File(dest.path + ".old")
+    suspend fun refresh() = refresh {}
+
+    private suspend fun refresh(onSpeechChecked: () -> Unit) = withContext(Dispatchers.IO) {
+        state.refreshLock.withLock {
+            val (speech, optional) = manifest.models.partition { it.id == "accurate" || it.id == "lid" }
+            coroutineScope {
+                speech.forEach { entry -> launch { refreshModel(entry) } }
+            }
+            // Optional debug models must not delay the first production utterance.
+            onSpeechChecked()
+            optional.forEach { refreshModel(it) }
+        }
+    }
+
+    private suspend fun refreshModel(entry: ModelEntry) = lock(entry.id).withLock {
+        val id = entry.id
+        val status = status(id)
+        val dest = directory(id)
+        val old = File(dest.path + ".old")
+        try {
             if (dest.exists() || old.exists()) {
-                status(e.id).compareAndSet(ModelStatus.NotDownloaded, ModelStatus.Verifying)
+                status.compareAndSet(ModelStatus.NotDownloaded, ModelStatus.Verifying)
             }
-            if (old.exists()) {
-                if (verifyDirectory(dest, e)) old.deleteRecursively()
-                else if (verifyDirectory(old, e)) {
-                    check(!dest.exists() || dest.deleteRecursively())
-                    check(old.renameTo(dest))
-                }
-            }
+            val recovered = if (old.exists()) recoverReplacement(dest, old, entry) else null
             File(dest.path + ".staging").deleteRecursively()
             File(dest.path + ".tmp").deleteRecursively()
-            verifyInstalledLocked(e.id)
+            when (recovered) {
+                true -> installed(id)
+                false -> invalidateInstall(id)
+                null -> verifyInstalledLocked(id)
+            }
+        } catch (cancelled: CancellationException) {
+            status.compareAndSet(ModelStatus.Verifying, ModelStatus.NotDownloaded)
+            throw cancelled
+        } catch (_: Exception) {
+            // A broken directory cannot leave this model verifying or abort its sibling.
+            invalidateInstall(id)
         }
+    }
+
+    /** Hash each recovery candidate at most once while holding the model lock. */
+    private suspend fun recoverReplacement(dest: File, old: File, entry: ModelEntry): Boolean {
+        if (verifyDirectory(dest, entry)) {
+            old.deleteRecursively()
+            return true
+        }
+        if (!verifyDirectory(old, entry)) return false
+        check(!dest.exists() || dest.deleteRecursively())
+        check(old.renameTo(dest))
+        return true
+    }
+
+    private fun invalidateInstall(id: String) {
+        state.verified.remove(id)
+        status(id).value = ModelStatus.NotDownloaded
     }
 
     /** Native construction holds this lock so files cannot be swapped/deleted midway through loading. */
@@ -218,7 +248,8 @@ class ModelManager(context: Context, private val manifest: ModelManifest = Built
         private class State {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val started = AtomicBoolean(false)
-        val initialRefresh = CompletableDeferred<Unit>()
+            val initialRefresh = CompletableDeferred<Unit>()
+            val refreshLock = Mutex()
             val locks = ConcurrentHashMap<String, Mutex>()
             val statuses = ConcurrentHashMap<String, MutableStateFlow<ModelStatus>>()
             val verified = ConcurrentHashMap<String, VerifiedInstall>()

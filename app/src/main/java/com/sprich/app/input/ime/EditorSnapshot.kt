@@ -11,6 +11,17 @@ data class EditorSnapshot(val selectionStart: Int, val selectionEnd: Int, val be
     companion object {
         const val BEFORE = 1024
         const val AFTER = 128
+        /** For the correction affordance at focus only. Capture and all edits still need live proof. */
+        fun initial(info: android.view.inputmethod.EditorInfo?): EditorSnapshot? {
+            if (Build.VERSION.SDK_INT < 31 || info == null) return null
+            return try {
+                val s = info.getInitialSurroundingText(BEFORE, AFTER, 0) ?: return null
+                from(s.text.toString(), s.offset, s.selectionStart, s.selectionEnd)?.takeIf {
+                    it.selectionStart == info.initialSelStart && it.selectionEnd == info.initialSelEnd
+                }
+            } catch (_: Exception) { null }
+        }
+
         fun read(ic: InputConnection?): EditorSnapshot? {
             if (ic == null) return null
             return try {

@@ -98,21 +98,20 @@ class SprichIME : InputMethodService() {
     // Android applies a per-app locale to activities, but some IME hosts keep the service
     // context in the phone locale. Resolve the selected Sprich locale for every visible IME
     // string so the bar and its accessibility actions change with the rest of the app.
-    @Volatile private var localizedResourceKey: String? = null
     @Volatile private var localizedResources: android.content.res.Resources? = null
     @Volatile private var staticMessageIds: Pair<Int, Int>? = null
 
     private fun uiResources(): android.content.res.Resources {
+        // The app-locale getter crosses Binder. Reuse this focus's resources for each state
+        // change, invalidating on configuration, view entry and delayed locale propagation.
+        localizedResources?.let { return it }
         val locales = if (android.os.Build.VERSION.SDK_INT >= 33) {
             getSystemService(android.app.LocaleManager::class.java).applicationLocales
                 .takeUnless { it.isEmpty } ?: resources.configuration.locales
         } else resources.configuration.locales
-        val key = locales.toLanguageTags()
-        localizedResources?.takeIf { localizedResourceKey == key }?.let { return it }
         val configuration = android.content.res.Configuration(resources.configuration).apply { setLocales(locales) }
         return createConfigurationContext(configuration).resources.also {
             localizedResources = it
-            localizedResourceKey = key
         }
     }
 
@@ -137,7 +136,6 @@ class SprichIME : InputMethodService() {
     }
 
     private fun refreshLocalizedMessage() {
-        localizedResourceKey = null
         localizedResources = null
         staticMessageIds?.let { (title, hint) -> showStaticMessage(title, hint) }
             ?: refreshSessionUi()
@@ -482,7 +480,6 @@ class SprichIME : InputMethodService() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        localizedResourceKey = null
         localizedResources = null
         statusText?.post {
             if (isInputViewShown) refreshLocalizedMessage()
@@ -1093,7 +1090,9 @@ class SprichIME : InputMethodService() {
             ownSelections.clear()
             oneShotVoice.reset()
             fieldAllowsContext = info != null && !isPassword(info) && (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
-            editorAuthority = if (isPassword(info)) null else EditorSnapshot.read(currentInputConnection)
+            // Use the system-provided focus snapshot for display when available. Start still
+            // reads the live connection, even if the user taps within the very same frame.
+            editorAuthority = if (isPassword(info)) null else EditorSnapshot.initial(info) ?: EditorSnapshot.read(currentInputConnection)
             currentFieldTokenIcHash = currentInputConnection?.hashCode() ?: 0
             isPasswordField = isPassword(info)
             // Password early exit must clear deletion/undo history, cancel gesture state, discard preview, invalidate editor ownership BEFORE return
@@ -1126,6 +1125,7 @@ class SprichIME : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        localizedResources = null
         // T2: remember whether this input view was entered through the one-shot voice subtype.
         oneShotVoice.onInputViewStarted(
             try {
@@ -1140,8 +1140,11 @@ class SprichIME : InputMethodService() {
         updateImeUi(isDictationRunning())
         // Per-app locale propagation can trail focus by a frame for a resident IME service.
         // Re-resolve once after the system has delivered the new application configuration.
+        val shownField = fieldGeneration.get()
         statusText?.postDelayed({
-            if (isInputViewShown) refreshLocalizedMessage()
+            if (isInputViewShown && fieldGeneration.get() == shownField) {
+                refreshLocalizedMessage()
+            }
         }, 300L)
         if (isPassword(info)) return
         if (info?.packageName == packageName && info.privateImeOptions == com.sprich.app.ui.vocab.TYPED_SPELLING_IME_OPTION) {
@@ -1153,9 +1156,14 @@ class SprichIME : InputMethodService() {
             return
         }
         startJob?.cancel()
-        startJob = scope.launch {
-            val snap = runtimeConfigFlow.first { it != null }!!
-            if (snap.instantMode && isInputViewShown && !isDictationRunning()) startDictationIfNeeded()
+        // A visible, warm keyboard can start opening AudioRecord in this turn. During
+        // initial window creation Android may still need a turn to attach the input view.
+        val start = if (isInputViewShown && runtimeConfig != null) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT
+        startJob = scope.launch(start = start) {
+            val snap = runtimeConfig ?: runtimeConfigFlow.first { it != null }!!
+            if (snap.instantMode && shownField == fieldGeneration.get() && isInputViewShown && !isDictationRunning()) {
+                startDictationIfNeeded()
+            }
         }
     }
 
@@ -1334,15 +1342,8 @@ class SprichIME : InputMethodService() {
             // P05 §5.3: fresh session, fresh split state and session cap.
             try { clearSplitContinuationState() } catch (_: Exception) {}
             sessionHardStopFired.set(false)
-            // The retired reader must finish before we reset shared endpoint/PCM state.
-            val previousReaderStopped = withContext(Dispatchers.IO) { audio.requestStop()?.awaitStop(2000) != false }
-            if (generation != sessionGeneration.get()) return
-            if (!previousReaderStopped) {
-                failSession(generation, "microphone shutdown timed out", com.sprich.app.R.string.ime_mic_unavailable, com.sprich.app.R.string.ime_retry, null)
-                return
-            }
-            pipelineChunkCount = 0L; pipelineSampleCount = 0L; pipelinePushedSampleCount = 0L; pipelineStartElapsed = android.os.SystemClock.elapsedRealtime()
-            Log.i("SprichIME", "startDictation generation=$generation isLoaded=${engine.isLoaded()} state=${session.state.value::class.simpleName} sessionId=${session.sessionId} field=$currentFieldId")
+            val routeForSession = determineRoute(snapAtStart.speechLanguage)
+            val requiresLocalLoad = snapAtStart.transcriptionMode != TranscriptionMode.API_PRIMARY
             // Single authoritative session creation via FieldSessionController. Do NOT call session.start() directly
             // here if a field session already exists — that would desync FieldSessionController's currentSessionId.
             if (!session.requireActive() || !fieldController.isCurrentSession(session.sessionId)) {
@@ -1358,16 +1359,29 @@ class SprichIME : InputMethodService() {
             }
             showStaticMessage(com.sprich.app.R.string.ime_loading, com.sprich.app.R.string.ime_first_start)
 
-            val routeForSession = determineRoute(snapAtStart.speechLanguage)
-            val requiresLocalLoad = snapAtStart.transcriptionMode != TranscriptionMode.API_PRIMARY
+            // Show Preparing before the first suspension. One background hand-off. Prepare the APK-bundled detector while the process
+            // verifies installed speech files. Neither step opens a microphone.
+            val retired = audio.requestStop()
+            val previousReaderStopped = withContext(Dispatchers.IO) {
+                if (retired?.awaitStop(2000) == false) return@withContext false
+                if (requiresLocalLoad) {
+                    speechPresence.prepare(snapAtStart.whisperMode)
+                    models.awaitInitialRefresh()
+                }
+                true
+            }
+            if (generation != sessionGeneration.get()) return
+            if (!previousReaderStopped) {
+                failSession(generation, "microphone shutdown timed out", com.sprich.app.R.string.ime_mic_unavailable, com.sprich.app.R.string.ime_retry, null)
+                return
+            }
+            pipelineChunkCount = 0L; pipelineSampleCount = 0L; pipelinePushedSampleCount = 0L; pipelineStartElapsed = android.os.SystemClock.elapsedRealtime()
+            Log.i("SprichIME", "startDictation generation=$generation isLoaded=${engine.isLoaded()} state=${session.state.value::class.simpleName} sessionId=${session.sessionId} field=$currentFieldId")
             if (requiresLocalLoad) {
-                // Receipt verification is process-wide. Do not report missing files mid-hash.
-                models.awaitInitialRefresh()
                 if (!localRouteReady(routeForSession)) {
                     failSession(generation, "Speech files unavailable", R.string.ime_setup, R.string.ime_setup_hint, null)
                     return
                 }
-                speechPresence.prepare(snapAtStart.whisperMode)
             } else {
                 val remote = buildRemoteSttConfig(snapAtStart)
                 if (remote == null || apiSecretStore.loadBoundSecret(remote.credentialRef, remote.providerId, remote.endpoint).isNullOrBlank()) {
@@ -1382,8 +1396,6 @@ class SprichIME : InputMethodService() {
             if (!isInputViewShown) { stopDictation(StopReason.WINDOW_HIDDEN); return }
             // Ensure coordinator exists
             if (localCoordinator == null) localCoordinator = LocalTranscriptionCoordinator(lidEngine, engine)
-            // Housekeeping: unload unused resident engines if queue drained
-            maybeUnloadUnused(routeForSession)
 
             latency.mark("audioStartRequested")
             lastUtteranceEndSample = 0L
@@ -1395,7 +1407,7 @@ class SprichIME : InputMethodService() {
             endpointPending.set(false)
             lastPartialText = ""
             try { utteranceAudio.clear() } catch (_: Exception) {}
-            try { engine.clearUtteranceCapture() } catch (_: Exception) {}
+            // cancelSession below clears the legacy decoder buffers once.
             currentUtteranceToken = null
             activeUtterance = null
             Log.i("SprichIME", "vad reset ${vad.calibrationInfo()} activeConfig=$activeConfig prefsLang=$language speechLang=$speechLanguage")
@@ -1450,6 +1462,8 @@ class SprichIME : InputMethodService() {
                 session.onSpeechOnset()
             }
             Log.i("SprichIME", "dictation started generation=$generation engine=${engine.engineId}")
+            // Retiring an unused language model must not hold up the microphone.
+            maybeUnloadUnused(routeForSession)
             // Capture and VAD do not need a decoder. Warm it during speech, under the same
             // engine mutex used by LocalTranscriptionCoordinator if a very short phrase ends first.
             if (requiresLocalLoad) {
